@@ -7,7 +7,7 @@
 <title>松田屋ホテル 業務統合アプリ・館内試用版</title>
 <style>body { margin: 0; }</style>
 </head>
-<body><div style="padding:4px 12px;background:#eee9db;color:#312a1c;font:14px system-ui">客室台帳・連動テスト　書き込める項目は到着・出発・備考です。出勤者・担当割り・申し送りはデモです。</div>
+<body><div style="padding:4px 12px;background:#eee9db;color:#312a1c;font:14px system-ui">客室台帳・連動テスト　到着・出発・備考・点検項目を保存できます。出勤者・担当割り・申し送りはデモです。</div>
 <style>
   #matsudaya-service-hub {
     color-scheme: light dark;
@@ -2424,7 +2424,7 @@ function createRoomInspection(root, openInspection) {
       </div>
       <div class="msd-detail-section"><h4>点検項目</h4><ul class="msd-checks">
         ${checklist.map((item, index) => `<li><label class="msd-check cursor-interaction">
-          <input type="checkbox" data-check="${index}" disabled${room.checks?.[index] ? ' checked' : ''}>${item}</label></li>`).join('')}
+          <input type="checkbox" data-check="${index}"${room.checks?.[index] ? ' checked' : ''}>${item}</label></li>`).join('')}
       </ul>
       <div class="msd-detail-grid">${field('pre', registeredPre)}${field('post', registeredPost)}</div></div>`;
   }
@@ -2544,7 +2544,7 @@ function createRoomInspection(root, openInspection) {
     noteEditor.querySelector('[data-room-note-error]').textContent = '';
     try {
       applySnapshot(await run('saveServiceHubTrial', {room:room.number, field, value,
-        previous:room[field], version, date}));
+        previous:field.startsWith('check') ? room.checks[Number(field.slice(5))] : room[field], version, date}));
       syncText.textContent = '保存しました。';
       return true;
     } catch (error) {
@@ -2612,6 +2612,13 @@ function createRoomInspection(root, openInspection) {
     selectRoom(allRooms.find(room => room.number === button.dataset.room));
   });
   details.addEventListener('change', async event => {
+    if (event.target.matches('[data-check]')) {
+      const index = Number(event.target.dataset.check);
+      const nextValue = event.target.checked;
+      event.target.checked = !!selected.checks?.[index];
+      await saveRoom(selected, 'check' + index, nextValue);
+      return;
+    }
     if (!event.target.matches('[data-arrival], [data-departure]')) return;
     const field = event.target.matches('[data-arrival]') ? 'arrived' : 'departed';
     const nextValue = event.target.checked;
