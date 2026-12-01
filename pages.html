@@ -2354,6 +2354,8 @@ function createRoomInspection(root, openInspection) {
   let date;
   let writeTail = Promise.resolve();
   const pendingChecks = new Map();
+  const canSelectPost = room => room.checks?.length === 4 && room.checks.every((checked, index) =>
+    checked === true && pendingChecks.get(room.number + ':' + index)?.value !== false);
 
   const mapLayout = [
     [601, 602, 603, null, 605, null, null],
@@ -2415,7 +2417,7 @@ function createRoomInspection(root, openInspection) {
     const venue = String(room.venue ?? '').trim();
     const registeredPre = room.pre ? `<span class="msd-person"><span aria-hidden="true">✓ </span>${safe(room.pre)}</span>` : '未登録';
     const registeredPost = room.post ? person(room.post, false) : `<span${needsPost(room) ? ' class="msd-tag msd-wait"' : ''}>未登録</span>`;
-    const field = (key, value) => `<button class="msd-field cursor-interaction" type="button" data-field="${key}" disabled>
+    const field = (key, value) => `<button class="msd-field cursor-interaction" type="button" data-field="${key}"${key === 'summary' || (key === 'post' && !canSelectPost(room)) ? ' disabled' : ''}>
       <span class="msd-meta">${fields[key].name}</span><span>${value}</span></button>`;
     const stayControls = administratorView ?
       `<label class="msd-stay-control"><input type="checkbox" data-arrival${hasArrived(room) ? ' checked' : ''}>到着</label>
@@ -2519,6 +2521,8 @@ function createRoomInspection(root, openInspection) {
       Object.assign(allRooms.find(room => room.number === incoming.number), incoming);
     }
     version = snapshot.version;
+    fields.pre.choices = snapshot.inspectorChoices;
+    fields.post.choices = snapshot.confirmationChoices;
     date = snapshot.date;
     ready = true;
     root.querySelector('.msd-panes').hidden = false;
@@ -2647,6 +2651,7 @@ function createRoomInspection(root, openInspection) {
       const key = room.number + ':' + index;
       const pending = { value: event.target.checked };
       pendingChecks.set(key, pending);
+      details.querySelector('[data-field="post"]').disabled = !canSelectPost(room);
       try {
         await saveRoom(room, 'check' + index, pending.value);
       } finally {
@@ -2655,6 +2660,7 @@ function createRoomInspection(root, openInspection) {
           const checkbox = details.querySelector('[data-check="' + index + '"]');
           if (selected === room && checkbox) checkbox.checked = !!room.checks?.[index];
         }
+        if (selected === room) details.querySelector('[data-field="post"]').disabled = !canSelectPost(room);
       }
       return;
     }
@@ -2686,22 +2692,27 @@ function createRoomInspection(root, openInspection) {
       return;
     }
     const button = event.target.closest('[data-field]');
-    if (!button) return;
+    if (!button || button.disabled) return;
     editingField = button.dataset.field;
     const field = fields[editingField];
     pickerTitle.textContent = `${selected.number}号室の${field.name}`;
     const selectedValue = selected[editingField] || '';
     choices.innerHTML = ['', ...field.choices].map(value =>
-      `<button type="button" data-option="${value}" aria-pressed="${value === selectedValue}">${value || '登録なし'}</button>`
+      `<button type="button" data-option="${safe(value)}" aria-pressed="${value === selectedValue}">${safe(value || '登録なし')}</button>`
     ).join('');
     picker.showModal();
   });
-  choices.addEventListener('click', event => {
+  choices.addEventListener('click', async event => {
     const button = event.target.closest('[data-option]');
     if (!button) return;
-    selected[editingField] = button.dataset.option;
+    const room = selected;
+    const field = editingField;
+    if (field === 'post' && !canSelectPost(room)) {
+      picker.close();
+      return;
+    }
     picker.close();
-    showFloor(activeFloor, selected.number);
+    await saveRoom(room, field, button.dataset.option);
     details.querySelector(`[data-field="${editingField}"]`)?.focus();
   });
   showFloor('1', '105');
