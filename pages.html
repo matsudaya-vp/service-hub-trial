@@ -2552,14 +2552,23 @@ function createRoomInspection(root, openInspection) {
     syncText.textContent = '保存中…';
     noteEditor.querySelector('[data-room-note-error]').textContent = '';
     try {
-      applySnapshot(await run('saveServiceHubTrial', {room:room.number, field, value,
-        previous:field.startsWith('check') ? room.checks[Number(field.slice(5))] : room[field], version, date}));
+      const isCheck = field.startsWith('check');
+      const index = isCheck ? Number(field.slice(5)) : null;
+      const result = await run('saveServiceHubTrial', {room:room.number, field, value,
+        previous:isCheck ? room.checks[index] : room[field], version, date, compact:isCheck});
+      if (isCheck) {
+        version = result.version;
+        date = result.date;
+        room.checks[index] = value;
+      } else {
+        applySnapshot(result);
+      }
       syncText.textContent = '保存しました。';
       return true;
     } catch (error) {
       syncText.textContent = error?.message || '保存できませんでした。';
       noteEditor.querySelector('[data-room-note-error]').textContent = syncText.textContent;
-      showFloor(activeFloor, selected.number);
+      if (!field.startsWith('check')) showFloor(activeFloor, selected.number);
       return false;
     } finally {
       busy = false;
