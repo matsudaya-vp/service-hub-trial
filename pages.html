@@ -2345,6 +2345,8 @@ function createRoomInspection(root, openInspection) {
   let busy = false;
   let version;
   let date;
+  let writeTail = Promise.resolve();
+  const pendingChecks = new Map();
 
   const mapLayout = [
     [601, 602, 603, null, 605, null, null],
@@ -2537,8 +2539,15 @@ function createRoomInspection(root, openInspection) {
     return pendingLoad;
   }
 
-  async function saveRoom(room, field, value) {
-    if (busy || !ready || pendingLoad) return false;
+  function saveRoom(room, field, value) {
+    const operation = writeTail.then(() => persistRoom(room, field, value));
+    writeTail = operation.catch(() => false);
+    return operation;
+  }
+
+  async function persistRoom(room, field, value) {
+    if (pendingLoad) await pendingLoad;
+    if (!ready) return false;
     busy = true;
     syncText.textContent = '保存中…';
     noteEditor.querySelector('[data-room-note-error]').textContent = '';
@@ -2571,6 +2580,10 @@ function createRoomInspection(root, openInspection) {
       button.setAttribute('aria-pressed', String(button.dataset.room === room.number));
     });
     details.innerHTML = detail(room);
+    for (const input of details.querySelectorAll('[data-check]')) {
+      const pending = pendingChecks.get(room.number + ':' + input.dataset.check);
+      if (pending) input.checked = pending.value;
+    }
     details.querySelector('[data-room-note-text]').textContent = room.note || '—';
     window.lucide?.createIcons({ attrs: { width: 16, height: 16, 'stroke-width': 1.5 } });
     if (roomChanged) details.scrollTop = 0;
@@ -2614,9 +2627,19 @@ function createRoomInspection(root, openInspection) {
   details.addEventListener('change', async event => {
     if (event.target.matches('[data-check]')) {
       const index = Number(event.target.dataset.check);
-      const nextValue = event.target.checked;
-      event.target.checked = !!selected.checks?.[index];
-      await saveRoom(selected, 'check' + index, nextValue);
+      const room = selected;
+      const key = room.number + ':' + index;
+      const pending = { value: event.target.checked };
+      pendingChecks.set(key, pending);
+      try {
+        await saveRoom(room, 'check' + index, pending.value);
+      } finally {
+        if (pendingChecks.get(key) === pending) {
+          pendingChecks.delete(key);
+          const checkbox = details.querySelector('[data-check="' + index + '"]');
+          if (selected === room && checkbox) checkbox.checked = !!room.checks?.[index];
+        }
+      }
       return;
     }
     if (!event.target.matches('[data-arrival], [data-departure]')) return;
