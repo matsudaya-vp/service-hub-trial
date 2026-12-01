@@ -7,7 +7,7 @@
 <title>松田屋ホテル 業務統合アプリ・館内試用版</title>
 <style>body { margin: 0; }</style>
 </head>
-<body><div style="padding:4px 12px;background:#eee9db;color:#312a1c;font:14px system-ui">客室台帳・連動テスト　到着・出発・備考・点検項目を保存できます。出勤者・担当割り・申し送りはデモです。</div>
+<body>
 <style>
   #matsudaya-service-hub {
     color-scheme: light dark;
@@ -1053,12 +1053,7 @@
 }
 </style>
 
-<section id="hub-pages-access" aria-label="客室台帳への接続"
-    style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:6px 12px;font:14px system-ui;background:#f4f4ed">
-    <button id="hub-pages-login" type="button" style="min-height:42px;padding:0 12px">Googleで接続</button>
-    <button id="hub-pages-logout" type="button" style="min-height:42px;padding:0 12px" hidden>接続解除</button>
-    <span id="hub-pages-status" role="status"></span>
-  </section><div id="matsudaya-service-hub">
+<div id="matsudaya-service-hub">
   <aside class="mh-rail">
     <div class="mh-brand">
       <div class="mh-brand-name" lang="en">Matsudaya Hotel</div>
@@ -1072,6 +1067,8 @@
       <button type="button" data-go="map"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>全館状況</button>
     </nav>
     <div class="mh-rail-footer">
+      <button id="hub-pages-alert" type="button" data-go="admin" hidden
+        style="grid-column:1/-1;min-height:44px;background:#f7dfac;color:#342509;border:1px solid #ad7e33;border-radius:7px;padding:6px 8px;font-weight:700">客室台帳 未接続</button>
       <nav class="mh-nav" aria-label="設定メニュー">
         <button type="button" data-go="admin"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="m10 3-.6 2.5-2 .9L5 5.6 3.4 8.4l1.8 1.8v2.4l-1.8 1.8L5 17.2l2.4-.8 2 .9.6 2.7h4l.6-2.7 2-.9 2.4.8 1.6-2.8-1.8-1.8v-2.4l1.8-1.8L19 5.6l-2.4.8-2-.9L14 3z"/></svg>セッティング</button>
       </nav>
@@ -1176,6 +1173,14 @@
 
     <section class="mh-screen mh-admin-screen" data-screen="admin" aria-label="セッティング" hidden>
       <header class="mh-date-band" data-mh-page="セッティング"></header>
+      <section id="hub-pages-access" aria-label="客室台帳への接続"
+        style="padding:12px;margin:0 0 12px;background:var(--paper);border:1px solid var(--line);border-radius:8px">
+        <h2>客室台帳への接続</h2>
+        <p id="hub-pages-status" role="status" style="margin:6px 0"></p>
+        <button id="hub-pages-login" class="mh-action mh-primary" type="button">Googleで接続</button>
+        <button id="hub-pages-logout" class="mh-action" type="button" hidden>接続解除</button>
+        <p class="mh-muted" style="margin-top:8px">到着・出発・備考・点検項目を保存できます。出勤者・担当割り・申し送りはデモです。</p>
+      </section>
       <section class="mh-panel">
         <h2 id="mh-mode-title">モード</h2>
         <div class="mh-mode-options" role="group" aria-labelledby="mh-mode-title">
@@ -1213,12 +1218,14 @@ const pagesConnection = (() => {
   const login = document.getElementById('hub-pages-login');
   const logout = document.getElementById('hub-pages-logout');
   const status = document.getElementById('hub-pages-status');
+  const alert = document.getElementById('hub-pages-alert');
   const hex = bytes => Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
   let session = sessionStorage.getItem(sessionKey);
   function showStatus(message) {
     status.textContent = message;
     login.hidden = !!session;
     logout.hidden = !session;
+    alert.hidden = !!session;
   }
   async function send(action, payload = {}) {
     const result = await fetch(api, {
@@ -1284,7 +1291,7 @@ const pagesConnection = (() => {
   return {
     async call(action, edit) {
       await ready;
-      if (!session) throw new Error('上部の「Googleで接続」を押してください。');
+      if (!session) throw new Error('「セッティング」で「Googleで接続」を押してください。');
       try {
         return await send(action, { session, edit });
       } catch (error) {
