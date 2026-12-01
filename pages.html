@@ -1,0 +1,2902 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>松田屋ホテル 業務統合アプリ・館内試用版</title>
+<style>body { margin: 0; }</style>
+</head>
+<body><div style="padding:4px 12px;background:#eee9db;color:#312a1c;font:14px system-ui">客室台帳・連動テスト　書き込める項目は到着・出発・備考です。出勤者・担当割り・申し送りはデモです。</div>
+<style>
+  #matsudaya-service-hub {
+    color-scheme: light dark;
+    --ink: light-dark(#182d25, #e4eee7);
+    --sub: light-dark(#52665c, #a8bcb0);
+    --page: light-dark(#f4f4ed, #141e19);
+    --paper: light-dark(#fffefa, #1e2b24);
+    --line: light-dark(#dce4db, #37493e);
+    --soft: light-dark(#e7efe4, #293e31);
+    --primary: light-dark(#245440, #a6d7b8);
+    --mh-date-gutter: 24px;
+    --mh-date-title-width: 112px;
+    --mh-header-end: clamp(18px, 8vw, 78px);
+    --mh-header-font: 14px/1.55 "Hiragino Sans", "Yu Gothic UI", "Meiryo", sans-serif;
+    --button-text: light-dark(#fffefa, #15291d);
+    --alert: light-dark(#8d4125, #ffb497);
+    --alert-fill: light-dark(#faeee5, #422d25);
+    --wait: light-dark(#705017, #f3cc80);
+    --wait-fill: light-dark(#f8efd9, #3c3523);
+    display: grid;
+    grid-template-columns: 175px minmax(0, 1fr);
+    background: var(--page);
+    color: var(--ink);
+    border: 1px solid var(--line);
+    border-radius: 15px;
+    overflow: hidden;
+    font: var(--mh-header-font);
+  }
+  #matsudaya-service-hub * { box-sizing: border-box; }
+  #matsudaya-service-hub [hidden] { display: none !important; }
+  #matsudaya-service-hub :is(h1, h2, h3, p, dl, dd, ul) { margin: 0; }
+  #matsudaya-service-hub :is(button, select) { font: inherit; }
+  #matsudaya-service-hub button { cursor: pointer; }
+  #matsudaya-service-hub :focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; }
+  #matsudaya-service-hub svg { width: 17px; height: 17px; flex-shrink: 0; }
+  #matsudaya-service-hub .mh-rail {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    padding: 24px 11px 17px;
+    background: var(--mh-rail-bg, #1d382d);
+    color: #f6f7ef;
+  }
+  #matsudaya-service-hub[data-staff-mode="front"] .mh-rail {
+    --mh-rail-bg: #162d49;
+    --mh-rail-hover: #233f5f;
+    --mh-rail-selected: #2d4e70;
+    --mh-rail-border: #7895af;
+    --mh-rail-divider: #47617e;
+    --mh-rail-icon: #becfe0;
+  }
+  #matsudaya-service-hub .mh-brand { padding: 0 9px; }
+  #matsudaya-service-hub .mh-brand-name { font: 600 15px/1.4 Georgia, "Times New Roman", serif; overflow-wrap: anywhere; }
+  #matsudaya-service-hub .mh-brand::after {
+    content: ""; display: block; inline-size: 26px; block-size: 1px;
+    margin-block-start: 13px; background: #c5af7e;
+  }
+  #matsudaya-service-hub .mh-nav { display: grid; gap: 4px; }
+  #matsudaya-service-hub .mh-nav button {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    padding: 9px;
+    min-height: 44px;
+    color: #f4f7ef;
+    background: transparent;
+    text-align: left;
+    white-space: nowrap;
+  }
+  #matsudaya-service-hub .mh-nav button:hover { background: var(--mh-rail-hover, #2b4a3b); }
+  #matsudaya-service-hub .mh-nav button[aria-current="page"] { background: var(--mh-rail-selected, #355748); border-color: var(--mh-rail-border, #6b8b7a); color: #fff; font-weight: 700; }
+  #matsudaya-service-hub .mh-nav button:focus-visible { outline-color: #edf5ee; }
+  #matsudaya-service-hub .mh-nav svg { color: var(--mh-rail-icon, #b6cbbd); }
+  #matsudaya-service-hub .mh-nav button[aria-current="page"] svg { color: #fff; }
+  #matsudaya-service-hub .mh-rail-footer { display: grid; gap: 10px; margin-block-start: auto; padding-block-start: 10px; }
+  #matsudaya-service-hub .mh-next350 {
+    padding: 13px 10px 0; border-block-start: 1px solid var(--mh-rail-divider, #466456);
+    color: #e3d4af; font: 650 13px/1.5 system-ui, sans-serif; letter-spacing: .16em;
+  }
+  #matsudaya-service-hub .mh-main { min-width: 0; min-height: 0; overflow-y: auto; scrollbar-width: none; }
+  #matsudaya-service-hub .mh-main::-webkit-scrollbar { display: none; }
+  #matsudaya-service-hub .mh-screen { padding: 23px 24px 26px; }
+  #matsudaya-service-hub .mh-heading { display: flex; justify-content: space-between; align-items: flex-end; flex-wrap: wrap; gap: 10px 16px; margin-bottom: 17px; }
+  #matsudaya-service-hub h1 { font-size: clamp(22px, 3.3vw, 28px); font-weight: 750; letter-spacing: .02em; }
+  #matsudaya-service-hub h2 { font-size: 17px; font-weight: 700; }
+  #matsudaya-service-hub h3 { font-size: 15px; font-weight: 700; }
+  #matsudaya-service-hub .mh-muted { color: var(--sub); font-size: 12px; }
+  #matsudaya-service-hub .mh-heading .mh-muted { margin-top: 3px; }
+  #matsudaya-service-hub .mh-action {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    min-height: 42px;
+    padding: 8px 12px;
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    color: var(--ink);
+    font-weight: 600;
+  }
+  #matsudaya-service-hub .mh-action:hover { border-color: var(--primary); }
+  #matsudaya-service-hub .mh-action.mh-primary { background: var(--primary); border-color: var(--primary); color: var(--button-text); }
+  #matsudaya-service-hub :is(.mh-home, .mh-service-screen) { min-block-size: 100%; }
+  #matsudaya-service-hub .mh-home { padding: 0; display: flex; flex-direction: column; container: mh-home / inline-size; }
+  #matsudaya-service-hub .mh-date-band {
+    background: var(--paper);
+    color: var(--ink);
+    border-bottom: 1px solid var(--line);
+  }
+  #matsudaya-service-hub .mh-date-band-main {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px 20px;
+    font: var(--mh-header-font);
+    min-height: 54px;
+    padding: 12px var(--mh-header-end) 12px var(--mh-date-gutter);
+  }
+  #matsudaya-service-hub .mh-date-heading {
+    display: grid;
+    grid-template-columns: var(--mh-date-title-width) minmax(0, 1fr);
+    align-items: baseline;
+    gap: 4px 8px;
+    min-inline-size: 0;
+  }
+  #matsudaya-service-hub .mh-date-heading .mh-page-name { margin: 0; font-size: 20px; line-height: 1.3; font-weight: 750; }
+  #matsudaya-service-hub .mh-target-date { font-size: 16px; font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  #matsudaya-service-hub .mh-calendar-date { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 8px; }
+  #matsudaya-service-hub .mh-calendar-date .mh-muted { font-size: 13px; white-space: nowrap; }
+  @media (max-width: 500px) {
+    #matsudaya-service-hub { --mh-date-gutter: 18px; --mh-date-title-width: 86px; }
+    #matsudaya-service-hub .mh-date-heading .mh-page-name { font-size: 16px; }
+    #matsudaya-service-hub .mh-target-date { font-size: 14px; }
+  }
+  #matsudaya-service-hub .mh-weather {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 5px; margin-inline-start: auto;
+  }
+  #matsudaya-service-hub .mh-weather-place { margin-inline-end: 3px; color: var(--sub); font-size: 13px; }
+  #matsudaya-service-hub .mh-weather-item {
+    display: inline-flex; align-items: center; gap: 5px; padding: 4px 8px;
+    border-radius: 6px; background: var(--soft); color: var(--ink); font-size: 14px; white-space: nowrap;
+  }
+  #matsudaya-service-hub .mh-weather-item b { font-weight: 700; }
+  #matsudaya-service-hub .mh-weather svg { width: 16px; height: 16px; color: var(--primary); }
+  #matsudaya-service-hub .mh-home-body {
+    --mh-home-extra: 3px;
+    display: grid; grid-template-columns: minmax(0, 1fr); align-items: start;
+    gap: calc(10px + var(--mh-home-extra));
+    padding: calc(10px + var(--mh-home-extra)) 16px calc(12px + var(--mh-home-extra));
+  }
+  @container mh-home (min-width: 540px) {
+    #matsudaya-service-hub .mh-home-body {
+      flex: 1; grid-template-columns: minmax(0, .9fr) minmax(0, 1.2fr);
+      align-content: space-evenly;
+    }
+  }
+  @container mh-home (540px <= width < 620px) {
+    #matsudaya-service-hub .mh-home-body { --mh-home-extra: clamp(0px, calc((100dvh - 568px) / 14), 3px); }
+  }
+  #matsudaya-service-hub .mh-home-card {
+    min-width: 0;
+    padding: 0 13px calc(8px + var(--mh-home-extra));
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    background: var(--paper);
+  }
+  #matsudaya-service-hub .mh-home-title {
+    display: flex; align-items: center; gap: 5px; min-height: calc(44px + var(--mh-home-extra));
+    border-bottom: 1px solid var(--line);
+  }
+  #matsudaya-service-hub .mh-home-title h2 { font-size: 18px; line-height: 1.35; }
+  #matsudaya-service-hub .mh-home-progress { grid-column: 1 / -1; }
+  #matsudaya-service-hub .mh-home-progress-body {
+    display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px 18px; padding-top: 8px;
+  }
+  @container mh-home (min-width: 540px) {
+    #matsudaya-service-hub .mh-home-progress-body { grid-template-columns: minmax(140px, .36fr) minmax(0, 1fr); }
+  }
+  #matsudaya-service-hub .mh-home-progress-body h3 { color: var(--sub); font-size: 14px; }
+  #matsudaya-service-hub .mh-home-count { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  #matsudaya-service-hub .mh-home-progress meter { display: block; width: 100%; max-width: 210px; height: 10px; margin-top: 5px; }
+  #matsudaya-service-hub .mh-home-remaining { grid-column: 1 / -1; border-top: 1px solid var(--line); }
+  #matsudaya-service-hub .mh-home-remaining summary { min-height: 44px; padding: 10px 4px; color: var(--primary); font-weight: 700; }
+  #matsudaya-service-hub .mh-home-remaining ul {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 225px), 1fr)); gap: 4px 16px;
+    margin: 0; padding: 0 4px 6px 24px; font-size: 15px;
+  }
+  #matsudaya-service-hub .mh-home-remaining li { padding-block: 3px; overflow-wrap: anywhere; }
+  @container mh-home (min-width: 540px) {
+    #matsudaya-service-hub .mh-home-progress { position: relative; }
+    #matsudaya-service-hub .mh-home-remaining:not([open]) { border: 0; }
+    #matsudaya-service-hub .mh-home-remaining summary {
+      position: absolute; inset-block-start: 0; inset-inline-end: 13px;
+    }
+  }
+  #matsudaya-service-hub .mh-home-room-status { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+  #matsudaya-service-hub .mh-home-rooms { display: flex; flex-wrap: wrap; gap: 5px; padding: 0; margin-top: 4px; list-style: none; }
+  #matsudaya-service-hub .mh-home-rooms button {
+    min-inline-size: 46px; min-block-size: 44px; padding: 4px 6px;
+    border: 1px solid var(--line); border-radius: 6px; background: var(--page); color: var(--primary); font-weight: 700;
+  }
+  #matsudaya-service-hub .mh-home-rooms button:hover { background: var(--soft); border-color: var(--primary); }
+  #matsudaya-service-hub .mh-attendance dl { display: grid; }
+  #matsudaya-service-hub .mh-attendance dl > div {
+    display: grid;
+    grid-template-columns: 62px minmax(0, 1fr);
+    align-items: baseline;
+    gap: 8px;
+    padding-block: calc(4px + var(--mh-home-extra));
+  }
+  #matsudaya-service-hub .mh-attendance dl > div + div { border-top: 1px solid var(--line); }
+  #matsudaya-service-hub .mh-attendance dt { color: var(--sub); font-size: 14px; font-weight: 700; }
+  #matsudaya-service-hub .mh-attendance dd { min-width: 0; font-size: 20px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+  #matsudaya-service-hub .mh-home-pencil {
+    display: inline-grid; place-items: center; flex: none;
+    inline-size: 44px; min-block-size: 44px; padding: 0; border: 0; border-radius: 6px;
+    background: transparent; color: var(--primary);
+  }
+  #matsudaya-service-hub .mh-home-pencil:hover { background: var(--soft); }
+  #matsudaya-service-hub .mh-home-pencil svg { width: 16px; height: 16px; }
+  #matsudaya-service-hub [data-home-handover] { display: grid; gap: 7px; margin-top: 9px; }
+  #matsudaya-service-hub .mh-handover-row { background: var(--page); border: 1px solid var(--line); border-radius: 7px; padding-inline: 10px 3px; min-width: 0; }
+  #matsudaya-service-hub .mh-handover-row:has(.mh-handover-view .mh-muted) { background: var(--paper); }
+  #matsudaya-service-hub .mh-handover-view { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px; }
+  #matsudaya-service-hub .mh-handover-view p {
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+    margin-block: calc(3px + var(--mh-home-extra)); font-size: 16px;
+    line-height: calc(1.35em + var(--mh-home-extra) / 2); white-space: pre-wrap; overflow-wrap: anywhere;
+  }
+  #matsudaya-service-hub .mh-handover-controls { display: flex; align-items: center; gap: 2px; }
+  #matsudaya-service-hub .mh-handover-full {
+    min-inline-size: 44px; min-block-size: 44px; padding: 4px;
+    border: 0; border-radius: 6px; background: transparent; color: var(--primary); font-weight: 700;
+  }
+  #matsudaya-service-hub .mh-handover-full:hover { background: var(--soft); }
+  #matsudaya-service-hub .mh-handover-reader {
+    inline-size: min(520px, calc(100% - 28px)); max-block-size: 85dvh; padding: 16px;
+    border: 1px solid var(--line); border-radius: 10px; background: var(--paper); color: var(--ink);
+  }
+  #matsudaya-service-hub .mh-handover-reader[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 12px; }
+  #matsudaya-service-hub .mh-handover-reader::backdrop { background: rgb(0 0 0 / 42%); }
+  #matsudaya-service-hub .mh-handover-reader header { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  #matsudaya-service-hub [data-home-handover-body] { white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto; font-size: 16px; }
+  #matsudaya-service-hub .mh-handover-view p.mh-muted { font-size: 14px; }
+  #matsudaya-service-hub .mh-handover-form { padding: 8px 6px 8px 0; }
+  #matsudaya-service-hub .mh-handover-form textarea { display: block; width: 100%; min-height: 76px; resize: vertical; border: 1px solid var(--line); border-radius: 5px; padding: 8px; background: var(--paper); color: var(--ink); font: inherit; font-size: 16px; }
+  #matsudaya-service-hub .mh-handover-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+  #matsudaya-service-hub .mh-handover-actions button { min-height: 44px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 5px; background: var(--paper); color: var(--ink); }
+  #matsudaya-service-hub .mh-handover-actions button[type=submit] { background: var(--primary); color: var(--button-text); border-color: var(--primary); }
+  #matsudaya-service-hub .mh-handover-form [role=alert] { color: light-dark(#a51d30,#ff9aa5); }
+  #matsudaya-service-hub .mh-split { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  #matsudaya-service-hub .mh-panel { min-width: 0; padding: 13px; background: var(--paper); border: 1px solid var(--line); border-radius: 9px; }
+  #matsudaya-service-hub .mh-panel > .mh-muted { margin-top: 3px; }
+  #matsudaya-service-hub .mh-panel > .mh-action { margin-top: 12px; }
+  #matsudaya-service-hub .mh-panel-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 5px 9px; }
+  #matsudaya-service-hub table { border-collapse: collapse; width: 100%; margin-top: 8px; text-align: left; }
+  #matsudaya-service-hub :is(th, td) { padding: 7px 4px; border-bottom: 1px solid var(--line); }
+  #matsudaya-service-hub th { font-size: 12px; color: var(--sub); }
+  #matsudaya-service-hub td { overflow-wrap: anywhere; }
+  #matsudaya-service-hub .mh-date { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin-bottom: 13px; }
+  #matsudaya-service-hub .mh-date button[aria-pressed="true"] { background: var(--soft); color: var(--primary); border-color: var(--primary); }
+  #matsudaya-service-hub select { min-height: 42px; min-width: 0; max-width: 100%; padding: 4px 7px; background: var(--paper); color: var(--ink); border: 1px solid var(--line); border-radius: 7px; }
+  #matsudaya-service-hub .mh-date select { margin-right: 2px; }
+  #matsudaya-service-hub .mh-form-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+  #matsudaya-service-hub .mh-assignment { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); }
+  #matsudaya-service-hub .mh-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 8px; }
+  #matsudaya-service-hub .mh-slot { width: 100%; white-space: nowrap; }
+  #matsudaya-service-hub :is(.mh-slot, .mh-choices button) { min-height: 44px; }
+  #matsudaya-service-hub :is(.mh-slot, .mh-choices button)[aria-pressed="true"] { border-color: var(--primary); background: var(--soft); color: var(--primary); }
+  #matsudaya-service-hub .mh-choices button[aria-pressed="true"]::before { content: '✓'; }
+  #matsudaya-service-hub .mh-room-screen { padding: 0 14px 14px; }
+  #matsudaya-service-hub .mh-room-screen .mh-date-band { margin: 0 -14px 10px; }
+  #matsudaya-service-hub .mh-screen.mh-admin-screen[data-screen="admin"] { padding: 0 var(--mh-date-gutter) 20px; }
+  #matsudaya-service-hub .mh-admin-screen { --mh-date-title-width: clamp(103px, 14vw, 128px); }
+  #matsudaya-service-hub .mh-admin-screen .mh-date-band { margin-inline: calc(0px - var(--mh-date-gutter)); margin-block-end: 10px; }
+  #matsudaya-service-hub .mh-mode-options { display: flex; flex-wrap: wrap; gap: 8px; margin-block-start: 10px; }
+  #matsudaya-service-hub .mh-mode-options button { min-inline-size: 96px; }
+  #matsudaya-service-hub .mh-mode-options button[aria-pressed="true"] { background: var(--primary); color: var(--button-text); border-color: var(--primary); }
+  #matsudaya-service-hub .mh-front-code { width: min(360px, calc(100% - 24px)); padding: 18px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); color: var(--ink); }
+  #matsudaya-service-hub .mh-front-code::backdrop { background: rgb(0 0 0 / 42%); }
+  #matsudaya-service-hub .mh-front-code label { display: block; margin-block: 10px 5px; }
+  #matsudaya-service-hub .mh-front-code input { width: 100%; min-height: 44px; padding: 6px 9px; font: inherit; font-size: 18px; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: 6px; }
+  #matsudaya-service-hub .mh-front-code [role="alert"] { color: light-dark(#a51d30, #ff9aa5); }
+  #matsudaya-service-hub .mh-front-code-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-block-start: 12px; }
+  #matsudaya-service-hub .mh-admin-subtitle { margin-block: 6px 12px; }
+  #matsudaya-service-hub .mh-success { color: var(--primary); }
+  #matsudaya-service-hub .mh-tasks { list-style: none; padding: 0; }
+  #matsudaya-service-hub .mh-tasks label { display: flex; align-items: center; gap: 10px; min-height: 44px; border-bottom: 1px solid var(--line); cursor: pointer; }
+  #matsudaya-service-hub .mh-tasks input { accent-color: var(--primary); width: 17px; height: 17px; }
+  #matsudaya-service-hub .mh-room-detail { align-self: start; }
+  @media (max-width: 740px) {
+    #matsudaya-service-hub { grid-template-columns: minmax(0, 1fr); }
+    #matsudaya-service-hub .mh-rail { gap: 10px; padding: 11px; }
+    #matsudaya-service-hub .mh-brand { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 9px; padding: 0 4px; }
+    #matsudaya-service-hub .mh-nav { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    #matsudaya-service-hub .mh-nav button { justify-content: center; padding: 5px; }
+    #matsudaya-service-hub .mh-brand::after { margin: 0 0 0 4px; }
+    #matsudaya-service-hub .mh-rail-footer { grid-template-columns: auto 1fr; align-items: center; padding-block-start: 0; }
+    #matsudaya-service-hub .mh-rail-footer .mh-nav { grid-template-columns: 1fr; }
+    #matsudaya-service-hub .mh-next350 { padding: 0 4px; border: 0; justify-self: end; }
+    #matsudaya-service-hub .mh-screen:not(.mh-home) { padding-left: 14px; padding-right: 14px; }
+    #matsudaya-service-hub .mh-home-body { padding-inline: 12px; }
+  }
+  @media (max-width: 500px) {
+    #matsudaya-service-hub .mh-nav button { gap: 0; font-size: 12px; }
+    #matsudaya-service-hub .mh-nav svg { display: none; }
+    #matsudaya-service-hub :is(.mh-split, .mh-assignment) { grid-template-columns: minmax(0, 1fr); gap: 11px; }
+  }
+  @media (pointer: coarse) {
+    #matsudaya-service-hub :is(.mh-nav button, .mh-action, select) { min-height: 44px; }
+  }
+
+  #matsudaya-status-design {
+    --msd-ink: light-dark(#192c25, #edf3ed);
+    --msd-muted: light-dark(#4e6057, #b8c7bd);
+    --msd-bg: light-dark(#f2f4ee, #1c2620);
+    --msd-surface: light-dark(#fffefa, #242f29);
+    --msd-line: light-dark(#d7dfd7, #45544b);
+    --msd-neutral: light-dark(#edf0ea, #38473f);
+    --msd-selected: light-dark(#e8efe9, #2e4438);
+    --msd-focus: light-dark(#28573e, #9fceb0);
+    --msd-badge-ink: #ffffff;
+    --msd-early-bg: light-dark(#ce323a, #bc2e37);
+    --msd-wait-bg: light-dark(#faeacd, #553c23);
+    --msd-wait-ink: light-dark(#72430d, #ffdc9e);
+  }
+
+  #matsudaya-status-design { color: var(--msd-ink); font: 15px/1.45 system-ui, "Yu Gothic UI", "Meiryo", sans-serif; }
+  #matsudaya-status-design :is(.msd-rooms, .msd-checks) { margin: 0; padding: 0; list-style: none; }
+  #matsudaya-service-hub .mh-room-screen:has([data-page-panel="map"]:not([hidden])),
+  #matsudaya-status-design:has([data-page-panel="map"]:not([hidden])) { block-size: 100%; }
+  #matsudaya-status-design [data-page-panel="map"] {
+    display: grid; block-size: 100%; grid-template-rows: auto minmax(auto, 1fr) auto;
+    container: msd-map-panel / inline-size;
+  }
+  #matsudaya-status-design .msd-map-stage {
+    display: grid; align-content: safe center; min-block-size: 337px;
+    container: msd-map-stage / size;
+  }
+  #matsudaya-status-design .msd-map-layout {
+    --msd-row-size: clamp(52px, calc((100cqh - 25px) / 6), 65px);
+    position: relative; inline-size: min(100%, 620px); margin-inline: auto;
+  }
+  #matsudaya-status-design .msd-map { display: grid; gap: 5px; }
+  #matsudaya-status-design .msd-map-actions {
+    position: absolute; inset-block-start: 0;
+    inset-inline-end: clamp(-32px, calc((620px - 100cqi) / 2), 0px);
+    display: flex; align-items: center; justify-content: flex-end; gap: 9px;
+    min-block-size: var(--msd-row-size);
+  }
+  @container msd-map-panel (max-width: 550px) {
+    #matsudaya-status-design .msd-map-stage { min-block-size: 385px; }
+    #matsudaya-status-design .msd-map-layout { --msd-row-size: clamp(52px, calc((100cqh - 73px) / 6), 65px); }
+    #matsudaya-status-design .msd-map-actions { position: static; min-block-size: 44px; margin-block-end: 4px; }
+  }
+  #matsudaya-status-design .msd-map-time { margin: 0; color: var(--msd-muted); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  #matsudaya-status-design .msd-map-error { display: block; margin-block-end: 6px; color: var(--msd-wait-ink); }
+  #matsudaya-status-design .msd-map-error:empty { display: none; }
+  #matsudaya-status-design .msd-map-line {
+    display: grid; grid-template-columns: 28px repeat(7, minmax(0, 1fr)); gap: 5px;
+    align-items: stretch; min-block-size: var(--msd-row-size);
+  }
+  #matsudaya-status-design .msd-map-floor { align-self: center; color: var(--msd-muted); font-size: 12px; }
+  #matsudaya-status-design .msd-map-tile {
+    display: grid; align-content: center; justify-items: center; min-inline-size: 0;
+    min-block-size: 0; padding: 3px 0; border: 1px solid var(--msd-line); border-radius: 6px;
+    background: var(--msd-state-fill); color: var(--msd-state-ink, white);
+    font: inherit; text-align: center; overflow-wrap: anywhere;
+  }
+  #matsudaya-status-design .msd-map-tile[data-map-early] { border-color: var(--msd-early-bg); box-shadow: inset 0 0 0 2px var(--msd-early-bg); }
+  #matsudaya-status-design .msd-map-tile:focus-visible { outline: 2px solid var(--msd-focus); outline-offset: 1px; }
+  #matsudaya-status-design .msd-map-tile strong { line-height: 1.25; }
+  #matsudaya-status-design .msd-map-tile small { font-size: 11px; line-height: 1.25; }
+  #matsudaya-status-design .msd-map-legend { display: flex; justify-content: center; flex-wrap: wrap; gap: 5px 12px; padding: 12px 0 0; margin: 0; list-style: none; font-size: 13px; }
+  #matsudaya-status-design .msd-map-legend li { display: flex; align-items: center; gap: 4px; }
+  #matsudaya-status-design .msd-map-swatch { inline-size: 12px; block-size: 12px; background: var(--msd-state-fill); border: 1px solid var(--msd-line); border-radius: 3px; }
+  #matsudaya-status-design [data-room-state="final"] { --msd-state-fill: #02875E; --msd-state-ink: #FFFFFF; }
+  #matsudaya-status-design [data-room-state="out"] { --msd-state-fill: #FF8200; --msd-state-ink: #000000; }
+  #matsudaya-status-design [data-room-state="inspected"] { --msd-state-fill: #B4EBFA; --msd-state-ink: #000000; }
+  #matsudaya-status-design [data-room-state="staying"] { --msd-state-fill: #005AFF; --msd-state-ink: #FFFFFF; }
+  #matsudaya-status-design [data-room-state="standby"] { --msd-state-fill: #C8C8CB; --msd-state-ink: #000000; }
+  #matsudaya-status-design [data-room-state="unused"] { --msd-state-fill: #646464; --msd-state-ink: #FFFFFF; }
+
+  #matsudaya-status-design .msd-context { color: var(--msd-muted); font-size: 14px; }
+  #matsudaya-status-design .msd-panes {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(232px, .6fr);
+    align-items: start;
+    gap: 12px;
+  }
+  #matsudaya-status-design .msd-list,
+  #matsudaya-status-design .msd-detail {
+    min-inline-size: 0;
+    border: 1px solid var(--msd-line);
+    border-radius: 10px;
+    background: var(--msd-surface);
+  }
+  #matsudaya-status-design .msd-list { overflow: hidden; }
+  #matsudaya-status-design .msd-list-top,
+  #matsudaya-status-design .msd-floors {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+  }
+  #matsudaya-status-design .msd-list-top { gap: 6px 10px; padding: 8px; }
+  #matsudaya-status-design .msd-floor {
+    min-inline-size: 44px;
+    min-block-size: 44px;
+    padding: 4px 7px;
+    border: 1px solid var(--msd-line);
+    border-radius: 6px;
+    background: var(--msd-surface);
+    color: var(--msd-ink);
+    font: inherit;
+    white-space: nowrap;
+  }
+  #matsudaya-status-design .msd-floor[aria-pressed="true"] {
+    border-color: var(--msd-focus);
+    background: var(--msd-selected);
+    color: var(--msd-ink);
+    font-weight: 700;
+  }
+  #matsudaya-status-design .msd-floor:focus-visible { outline: 2px solid var(--msd-focus); outline-offset: -3px; }
+  #matsudaya-status-design .msd-count { margin-inline-start: auto; white-space: nowrap; }
+  #matsudaya-status-design .msd-columns,
+  #matsudaya-status-design .msd-row {
+    display: grid;
+    grid-template-columns: 84px minmax(80px, 1fr) 76px 94px;
+    align-items: center;
+    gap: 6px;
+    padding-inline: 12px 9px;
+  }
+  #matsudaya-status-design .msd-columns {
+    padding-block: 8px;
+    background: var(--msd-neutral);
+    color: var(--msd-muted);
+    font-size: 13px;
+  }
+  #matsudaya-status-design .msd-row {
+    inline-size: 100%;
+    min-block-size: 62px;
+    padding-block: 7px;
+    border: 0;
+    border-block-start: 1px solid var(--msd-line);
+    border-inline-start: 3px solid transparent;
+    padding-inline-start: 9px;
+    background: var(--msd-surface);
+    color: var(--msd-ink);
+    font: inherit;
+    text-align: start;
+  }
+  #matsudaya-status-design .msd-row[aria-pressed="true"] {
+    border-inline-start-color: var(--msd-focus);
+    background: var(--msd-selected);
+  }
+  #matsudaya-status-design .msd-row:focus-visible { outline: 2px solid var(--msd-focus); outline-offset: -3px; }
+  #matsudaya-status-design .msd-room-id { --msd-id-width: 52px; }
+  #matsudaya-status-design .msd-number {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 20px;
+    font-weight: 700;
+    line-height: 1.2;
+    font-variant-numeric: tabular-nums;
+  }
+  #matsudaya-status-design .msd-number-text { flex: none; }
+  #matsudaya-status-design .msd-number-text,
+  #matsudaya-status-design .msd-room-id .msd-room-status {
+    inline-size: var(--msd-id-width);
+    text-align: center;
+  }
+  #matsudaya-status-design .msd-room-id .msd-room-status { padding-inline: 2px; }
+  #matsudaya-status-design .msd-person { font-size: 16px; font-weight: 650; }
+  #matsudaya-status-design .msd-row-meta { display: flex; flex-wrap: wrap; column-gap: 8px; color: var(--msd-muted); font-size: 13px; }
+  #matsudaya-status-design .msd-row-assignee { min-inline-size: 5.2em; }
+  #matsudaya-status-design .msd-row-venue { white-space: nowrap; }
+  #matsudaya-status-design .msd-meta,
+  #matsudaya-status-design .msd-missing { color: var(--msd-muted); font-size: 13px; }
+  #matsudaya-status-design .msd-meta { display: block; overflow-wrap: anywhere; }
+  #matsudaya-status-design .msd-row .msd-meta {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 1;
+    overflow: hidden;
+  }
+  #matsudaya-status-design .msd-early {
+    display: inline-grid;
+    place-items: center;
+    inline-size: 18px;
+    block-size: 18px;
+    border-radius: 4px;
+    background: var(--msd-early-bg);
+    color: var(--msd-badge-ink);
+    font-size: 12px;
+    font-weight: 800;
+    line-height: 1;
+  }
+  #matsudaya-status-design .msd-tag {
+    display: inline-block;
+    padding: 2px 7px;
+    border-radius: 5px;
+    background: var(--msd-neutral);
+    color: var(--msd-muted);
+    font-size: 14px;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+
+  #matsudaya-status-design .msd-room-status { background: var(--msd-state-fill); color: var(--msd-state-ink); padding: 1.6px 5.6px; border-radius: 4px; font-size: 11.2px; }
+  #matsudaya-status-design .msd-wait { background: var(--msd-wait-bg); color: var(--msd-wait-ink); }
+  #matsudaya-status-design .msd-mobile-label { display: none; color: var(--msd-muted); font-size: 13px; }
+
+  #matsudaya-status-design .msd-detail { padding: 13px; }
+  @media (min-width: 686px) {
+    #matsudaya-service-hub .mh-main:has(.mh-room-screen:not([hidden]) [data-page-panel="inspection"]:not([hidden])) { container-type: size; }
+    #matsudaya-status-design .msd-detail {
+      position: sticky; inset-block-start: 10px; max-block-size: calc(100cqh - 20px); overflow-y: auto;
+    }
+  }
+  #matsudaya-status-design .msd-detail h3 { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 22px; line-height: 1.25; }
+  #matsudaya-status-design .msd-detail-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 5px 8px; align-items: center; }
+  #matsudaya-status-design .msd-detail { container: msd-room-detail / inline-size; }
+  #matsudaya-status-design .msd-detail-actions { display: flex; align-items: center; gap: 8px; margin-inline-start: auto; }
+  #matsudaya-status-design .msd-room-meta .msd-room-status { inline-size: 56px; text-align: center; margin-inline-start: auto; }
+  @container msd-room-detail (max-width: 218px) {
+    #matsudaya-status-design .msd-detail-actions:has(.msd-stay-control) { flex-basis: 100%; justify-content: flex-end; }
+  }
+  #matsudaya-status-design .msd-stay-control { display: inline-flex; align-items: center; gap: 5px; min-height: 44px; cursor: pointer; white-space: nowrap; }
+  #matsudaya-status-design .msd-stay-control input { width: 16px; height: 16px; margin: 0; accent-color: var(--msd-focus); }
+  #matsudaya-status-design .msd-detail p { margin: 0; }
+  #matsudaya-status-design .msd-detail .msd-room-meta {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: 14px;
+    margin-block: 4px 10px;
+    color: var(--msd-muted);
+  }
+  #matsudaya-status-design .msd-room-meta strong { color: var(--msd-ink); }
+  #matsudaya-status-design .msd-guest-info {
+    padding: 8px 10px;
+    border-radius: 7px;
+    background: var(--msd-bg);
+  }
+  #matsudaya-status-design .msd-guest-info dl,
+  #matsudaya-status-design .msd-guest-info dd { margin: 0; }
+  #matsudaya-status-design .msd-guest-info dl {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: start;
+    justify-content: space-between;
+    gap: 5px 12px;
+  }
+  #matsudaya-status-design .msd-guest-info dd { overflow-wrap: anywhere; }
+  #matsudaya-status-design .msd-guest-name { font-size: 19px; font-weight: 700; }
+  #matsudaya-status-design .msd-guest-count { font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  #matsudaya-status-design .msd-detail-grid,
+  #matsudaya-status-design .msd-checks,
+  #matsudaya-status-design .msd-picker-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  #matsudaya-status-design .msd-field,
+  #matsudaya-status-design .msd-check,
+  #matsudaya-status-design .msd-picker button {
+    min-block-size: 44px;
+    padding: 5px 7px;
+    border: 1px solid var(--msd-line);
+    border-radius: 6px;
+    background: var(--msd-surface);
+    color: var(--msd-ink);
+    font: inherit;
+    text-align: start;
+    overflow-wrap: anywhere;
+  }
+  #matsudaya-status-design .msd-field:focus-visible,
+  #matsudaya-status-design .msd-check:focus-within,
+  #matsudaya-status-design .msd-picker button:focus-visible { outline: 2px solid var(--msd-focus); outline-offset: -2px; }
+  #matsudaya-status-design .msd-field[data-field="summary"] {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 9px;
+    inline-size: 100%;
+  }
+  #matsudaya-status-design .msd-note {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px;
+    margin-block: 8px 0; overflow-wrap: anywhere;
+  }
+  #matsudaya-status-design [data-room-note-text] { white-space: pre-wrap; }
+  #matsudaya-status-design .msd-note-editor textarea {
+    display: block; width: 100%; min-height: 108px; margin-block: 8px 12px; resize: vertical;
+    padding: 8px; background: var(--msd-surface); color: var(--msd-ink);
+    border: 1px solid var(--msd-line); border-radius: 6px; font: inherit; font-size: 16px;
+  }
+  #matsudaya-status-design .msd-note-actions { display: flex; justify-content: flex-end; gap: 8px; }
+  #matsudaya-status-design .msd-detail-section { border-block-start: 1px solid var(--msd-line); padding-block-start: 8px; margin-block-start: 10px; }
+  #matsudaya-status-design .msd-detail-section h4 { margin: 0 0 5px; font-size: 15px; }
+  #matsudaya-status-design .msd-checks { margin-block-end: 8px; }
+  #matsudaya-status-design .msd-check { display: flex; align-items: center; gap: 8px; font-size: 14px; white-space: nowrap; padding-inline: 9px 5px; }
+  @container msd-room-detail (max-width: 254px) {
+    #matsudaya-status-design .msd-check {
+      font-size: clamp(11px, calc((50cqi - 32px) / 6), 14px);
+      gap: 4px; padding-inline: 4px 0;
+    }
+    #matsudaya-status-design .msd-check input { inline-size: 13px; block-size: 13px; }
+  }
+  #matsudaya-status-design .msd-check input { flex: none; inline-size: 16px; block-size: 16px; margin: 0; accent-color: var(--msd-focus); }
+  #matsudaya-status-design .msd-check:has(:checked) { background: var(--msd-selected); }
+  #matsudaya-status-design .msd-picker {
+    box-sizing: border-box;
+    inline-size: min(420px, calc(100% - 24px));
+    max-block-size: 85vh;
+    padding: 14px;
+    border: 1px solid var(--msd-line);
+    border-radius: 10px;
+    background: var(--msd-surface);
+    color: var(--msd-ink);
+    font: 15px/1.45 system-ui, "Yu Gothic UI", "Meiryo", sans-serif;
+  }
+  #matsudaya-status-design .msd-picker::backdrop { background: rgb(0 0 0 / 42%); }
+  #matsudaya-status-design .msd-picker-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-block-end: 10px; }
+  #matsudaya-status-design .msd-picker-head h3 { margin: 0; font-size: 17px; }
+  #matsudaya-status-design .msd-picker button[aria-pressed="true"] { background: var(--msd-selected); border-color: var(--msd-focus); font-weight: 700; }
+
+  @media (max-width: 850px) {
+    #matsudaya-status-design :is(.msd-row, .msd-columns) { grid-template-columns: 80px minmax(68px, 1fr) 60px 78px; }
+  }
+  @media (min-width: 741px) and (max-width: 850px) {
+    #matsudaya-status-design .msd-panes { grid-template-columns: minmax(0, 1fr) 224px; }
+    #matsudaya-status-design :is(.msd-row, .msd-columns) {
+      grid-template-columns: 78px minmax(0, 1fr) 53px 62px; gap: 4px;
+    }
+    #matsudaya-status-design .msd-columns { font-size: 12px; }
+    #matsudaya-status-design .msd-row > span { min-inline-size: 0; overflow-wrap: anywhere; }
+    #matsudaya-status-design .msd-row-assignee { min-inline-size: 0; }
+  }
+  @media (max-width: 685px) {
+    #matsudaya-status-design .msd-panes { grid-template-columns: minmax(0, 1fr); }
+  }
+  @media (max-width: 465px) {
+    #matsudaya-status-design .msd-columns { display: none; }
+    #matsudaya-status-design .msd-row { grid-template-columns: 1fr 1fr; min-block-size: 100px; row-gap: 3px; }
+    #matsudaya-status-design .msd-mobile-label { display: block; }
+    #matsudaya-status-design .msd-map-line { grid-template-columns: 23px repeat(7, minmax(0, 1fr)); gap: 3px; }
+    #matsudaya-status-design .msd-map-tile { font-size: 13px; }
+  }
+
+#assignee-wizard{--aw-bg:light-dark(#fff,#202824);--aw-ink:light-dark(#233d31,#edf5ef);--aw-muted:light-dark(#55685d,#b5c8bb);--aw-line:light-dark(#cedbd2,#52665a);--aw-fill:light-dark(#f1f6f2,#2c3c32);--aw-green:light-dark(#26553c,#b3d5bd);--aw-on:light-dark(#fff,#163222);--aw-edit:light-dark(#fff8e6,#453e2d);font:15px/1.5 'Yu Gothic UI',Meiryo,sans-serif;color:var(--aw-ink);background:var(--aw-bg);width:100%;border:1px solid var(--aw-line)}
+#assignee-wizard *{box-sizing:border-box}#assignee-wizard .mh-wizard-context{display:flex;gap:16px;justify-content:flex-end;align-items:center;flex-wrap:wrap;padding:8px 22px;background:var(--aw-fill);border-bottom:1px solid var(--aw-line)}#assignee-wizard input,#assignee-wizard select{font:inherit;color:var(--aw-ink);background:var(--aw-bg);border:1px solid var(--aw-line);border-radius:5px;min-width:0;padding:7px 9px}#assignee-wizard button{font:inherit;background:var(--aw-bg);color:var(--aw-ink);border:1px solid var(--aw-line);border-radius:6px;padding:10px 18px;min-height:44px}#assignee-wizard button.aw-primary{background:var(--aw-green);color:var(--aw-on);border-color:var(--aw-green)}#assignee-wizard button:disabled{opacity:.45}#assignee-wizard #aw-content{padding:18px 22px}#assignee-wizard .aw-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}#assignee-wizard .aw-step{color:var(--aw-muted);font-size:13px}#assignee-wizard h3{font-size:25px;font-weight:500;margin:5px 0 22px}#assignee-wizard .aw-footer{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-top:26px}#assignee-wizard .aw-actions{display:flex;gap:10px;flex-wrap:wrap}#assignee-wizard .aw-review{display:grid;grid-template-columns:1fr 1fr;gap:18px}#assignee-wizard table{border-collapse:collapse;width:100%;font-size:13px;table-layout:fixed}#assignee-wizard th{font-weight:500;text-align:left;padding:7px;background:var(--aw-fill)}#assignee-wizard thead th:first-child{width:44%}#assignee-wizard td{padding:5px 6px;border-bottom:1px solid var(--aw-line);overflow-wrap:anywhere;vertical-align:middle}#assignee-wizard td select{width:100%;font-size:14px;padding:5px;background:var(--aw-edit)}#assignee-wizard .aw-section{margin:0 0 14px}#assignee-wizard .aw-section h4{font-size:14px;font-weight:500;margin:0;padding:7px;background:var(--aw-fill);border-top:2px solid var(--aw-green)}#assignee-wizard .aw-saved{padding:12px 15px;margin-bottom:14px;background:var(--aw-fill);border-left:4px solid var(--aw-green)}#assignee-wizard .aw-saved strong{font-weight:500}#assignee-wizard .aw-empty{color:var(--aw-muted)}
+@media(max-width:800px){#assignee-wizard .aw-review{grid-template-columns:1fr}#assignee-wizard h3{font-size:22px}}@media(max-width:420px){#assignee-wizard thead th:first-child{width:38%}#assignee-wizard td{padding:5px 3px}#assignee-wizard td select{font-size:16px;padding:4px 1px}#assignee-wizard .aw-footer{align-items:stretch}#assignee-wizard .aw-actions{width:100%}}
+#assignee-wizard .aw-floor-grid{max-width:780px;margin:0 auto}#assignee-wizard .aw-floor-grid table{font-size:16px}#assignee-wizard .aw-floor-grid thead th:first-child{width:32%}#assignee-wizard .aw-floor-grid td{padding:7px 10px}#assignee-wizard .aw-floor-grid td select{font-size:16px;min-height:42px;padding:6px 10px}@media(max-width:420px){#assignee-wizard .aw-floor-grid td{padding:5px 3px}#assignee-wizard .aw-floor-grid td select{padding:5px 2px}#assignee-wizard .aw-floor-grid table{font-size:14px}}
+#assignee-wizard .aw-floor-grid td select,#assignee-wizard .aw-review td select{min-height:44px;font-size:16px}
+#assignee-wizard .aw-floor-grid td{padding-block:4px}
+#assignee-wizard .aw-floor-grid thead th:first-child{width:22%}
+#assignee-wizard .aw-review{grid-template-columns:repeat(2,minmax(0,1fr))}
+#assignee-wizard .aw-board-groups{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+#assignee-wizard .aw-board-floors{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+#assignee-wizard .aw-board-floors h4,#assignee-wizard .aw-board-groups h4{margin:0;background:var(--aw-fill);padding:6px 8px;border-top:2px solid var(--aw-green);font-weight:500}
+#assignee-wizard .aw-board-groups td,#assignee-wizard .aw-board-floors td{padding:3px 6px}
+#assignee-wizard .aw-board-groups thead th:first-child{width:52%}
+#assignee-wizard .aw-board-floors thead th:first-child{width:26%}
+#assignee-wizard .aw-board-title{font-size:20px;margin:0 0 12px}
+#assignee-wizard .aw-floor-title{font-size:17px;margin:14px 0 6px;font-weight:500}
+#assignee-wizard[data-mode=board] #aw-content{padding-top:12px}
+@media(max-width:680px){
+  #assignee-wizard .aw-review{grid-template-columns:1fr}
+  #assignee-wizard .aw-board-groups,#assignee-wizard .aw-board-floors{grid-template-columns:1fr}
+}
+@media(pointer:coarse){
+  
+  #assignee-wizard .aw-footer button{min-height:48px}
+}
+#assignee-wizard tbody th{background:none;padding:5px 6px;border-bottom:1px solid var(--aw-line);overflow-wrap:anywhere}@media(max-height:820px){
+  
+  #assignee-wizard #aw-content{padding-block:12px}
+  #assignee-wizard .aw-heading{margin-bottom:6px}
+  #assignee-wizard h3{margin-bottom:10px}
+  #assignee-wizard .aw-footer{margin-top:12px}
+  #assignee-wizard .aw-floor-grid td{padding-block:2px}
+  #assignee-wizard .aw-board-groups tbody th,#assignee-wizard .aw-board-floors tbody th{padding-block:3px}
+}
+@media(min-width:1200px){
+  #assignee-wizard .aw-board-layout{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px}
+  #assignee-wizard .aw-board-groups,#assignee-wizard .aw-board-floors{display:contents}
+  #assignee-wizard .aw-floor-title{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+}
+#assignee-wizard .aw-task-title{margin-block:8px 10px}
+#assignee-wizard .aw-floor-grid{max-width:none;min-block-size:360px}
+#assignee-wizard .aw-floor-grid thead th:first-child{width:36%}
+#assignee-wizard .aw-footer [data-action=next]{min-inline-size:10em;min-height:52px}
+@media(max-width:420px){
+  #assignee-wizard .aw-heading:has(.aw-step + [data-action=review]){display:grid;grid-template-columns:1fr auto;gap:6px}
+  #assignee-wizard .aw-heading [data-action=review],#assignee-wizard .aw-footer button{padding-inline:8px}
+  #assignee-wizard .aw-footer [data-action=next]{min-inline-size:9em}
+}
+@media(min-width:760px) and (max-height:650px){
+  #assignee-wizard #aw-content:has(.aw-task-title){
+    display:grid;
+    grid-template-columns:minmax(165px,1fr) minmax(0,4fr);
+    grid-template-rows:auto 1fr auto;
+    column-gap:24px;
+    align-items:start;
+  }
+  #assignee-wizard .aw-heading:has([data-action=review]){grid-column:1;grid-row:2;flex-direction:column;align-items:flex-start;gap:16px}
+  #assignee-wizard .aw-task-title{grid-column:1;grid-row:1;margin-top:0}
+  #assignee-wizard .aw-floor-grid{grid-column:2;grid-row:1 / 3;width:100%;min-block-size:350px}
+  #assignee-wizard .aw-footer{grid-column:2}
+}
+#assignee-wizard .aw-floor-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}
+#assignee-wizard .aw-person-panel h4{margin:0 0 10px;padding:8px;background:var(--aw-fill)}
+#assignee-wizard .aw-names{display:grid;grid-template-columns:repeat(auto-fill,minmax(66px,1fr));gap:6px}
+#assignee-wizard .aw-names button,#assignee-wizard [data-slot]{padding:4px;min-height:44px}
+#assignee-wizard .aw-names button{position:relative;padding:12px 2px 4px;min-inline-size:0;min-height:54px;font-size:16px;overflow-wrap:anywhere}
+#assignee-wizard .aw-names button[aria-pressed=true]::after{
+  content:"✓" / "";
+  position:absolute;
+  inset-block-start:2px;
+  inset-inline-end:4px;
+  font-size:11px;
+  line-height:1;
+}
+#assignee-wizard [data-slot]{width:100%}
+#assignee-wizard .aw-floor-grid button[aria-pressed=true]{background:var(--aw-green);color:var(--aw-on)}
+@media(max-width:520px){
+ #assignee-wizard .aw-floor-grid{grid-template-columns:1fr}
+}
+#assignee-wizard .aw-footer{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center}
+#assignee-wizard .aw-progress{display:flex;align-items:center;justify-content:space-between;gap:2px;width:100%;max-width:290px;justify-self:center}
+#assignee-wizard .aw-dot{inline-size:7px;block-size:7px;flex:0 0 7px;border-radius:50%;border:1px solid var(--aw-muted)}
+#assignee-wizard .aw-dot[data-position=past]{background:var(--aw-muted)}
+#assignee-wizard .aw-dot[data-position=current]{background:var(--aw-green);border-color:var(--aw-green);outline:1px solid var(--aw-green);outline-offset:2px}
+@media(max-width:550px){
+ #assignee-wizard .aw-footer{grid-template-columns:auto 1fr auto;row-gap:12px}
+ #assignee-wizard .aw-progress{grid-column:1 / -1;grid-row:1}
+ #assignee-wizard .aw-footer [data-action=next]{grid-column:3}
+}
+#assignee-wizard .aw-task-title{font-size:26px;line-height:1.25;font-weight:700}
+#assignee-wizard .aw-person-panel h4{font-size:17px;font-weight:500;border-inline-start:3px solid var(--aw-green)}
+#assignee-wizard .aw-footer .aw-primary{font-size:16px;font-weight:500}
+#assignee-wizard #aw-status{font-size:13px;color:var(--aw-muted)}
+@media(max-width:520px){
+ #assignee-wizard .aw-task-title{font-size:23px}
+}
+@media(min-width:760px) and (max-height:650px){
+ #assignee-wizard .aw-task-title{font-size:23px}
+}
+#assignee-wizard .aw-floor-table tr[data-active=true]{background:var(--aw-fill)}
+#assignee-wizard .aw-floor-table tr[data-active=true] th{box-shadow:inset 3px 0 var(--aw-green);padding-inline-start:9px}
+#assignee-wizard .aw-floor-table,
+#assignee-wizard .aw-floor-table + .aw-person-panel{--aw-role-bg:var(--aw-green);--aw-role-ink:var(--aw-on)}
+#assignee-wizard .aw-floor-table[data-role=sub],
+#assignee-wizard .aw-floor-table + .aw-person-panel[data-role=sub]{
+  --aw-role-bg:light-dark(#b8d7c4,#5c816e);
+  --aw-role-ink:light-dark(#163222,#fff);
+}
+#assignee-wizard .aw-floor-table[data-role=main] th[data-role=main],
+#assignee-wizard .aw-floor-table[data-role=sub] th[data-role=sub],
+#assignee-wizard .aw-floor-table button[aria-pressed=true],
+#assignee-wizard .aw-floor-table + .aw-person-panel h4,
+#assignee-wizard .aw-floor-table + .aw-person-panel button[aria-pressed=true]{
+  background:var(--aw-role-bg);
+  color:var(--aw-role-ink);
+  border-color:var(--aw-role-bg);
+}
+#assignee-wizard .aw-task-title{color:var(--aw-green)}
+#assignee-wizard .aw-step-count{
+  display:inline-block;
+  padding:1px 7px;
+  margin-inline-start:4px;
+  border-radius:4px;
+  background:var(--aw-fill);
+  color:var(--aw-ink);
+  font-size:14px;
+  font-weight:500;
+  font-variant-numeric:tabular-nums;
+  white-space:nowrap;
+}
+#assignee-wizard .aw-start-title{margin:0 0 16px;font-weight:700}
+#assignee-wizard .aw-home{width:min(100%,880px);min-height:clamp(360px,calc(100dvh - 56px),640px);margin:auto;display:grid;align-content:center;gap:24px}
+#assignee-wizard .aw-home section+section{border-top:1px solid var(--aw-line);padding-top:24px}
+#assignee-wizard .aw-start-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(12px,3vw,32px)}
+#assignee-wizard [data-start][data-start-day=yesterday]{--day-soft:light-dark(#f7e5e8,#472b32);--day-ink:light-dark(#682434,#ffebef);--day-edge:light-dark(#ac6878,#d494a3)}
+#assignee-wizard .aw-start-options button{display:grid;place-content:center;gap:4px;min-height:120px;padding:8px;font-size:19px;border-color:var(--day-edge)}
+#assignee-wizard .aw-start-options strong{font-size:25px}
+#assignee-wizard .aw-home[data-reopening] [data-aw-entry="assign"] .aw-start-options{grid-template-columns:minmax(0,45fr) minmax(0,55fr)}
+#assignee-wizard .aw-home[data-reopening] [data-intent=assign][data-start-day=today]{color:var(--day-ink);background:var(--aw-bg)}
+#assignee-wizard .aw-start-options small{font-size:14px;font-weight:600}
+#assignee-wizard .aw-start-options button:disabled{opacity:.72}
+#assignee-wizard .aw-schedule-message{margin:6px 0}
+#assignee-wizard [data-start][data-start-day=today]{--day-fill:light-dark(#204f38,#204f38);--day-soft:light-dark(#d9edde,#263e30);--day-ink:light-dark(#153725,#e3f6e9);--day-edge:light-dark(#58816a,#8eb49b)}
+#assignee-wizard [data-start][data-start-day=tomorrow]{--day-fill:light-dark(#1e528d,#1e528d);--day-soft:light-dark(#dbedfa,#263c55);--day-ink:light-dark(#143a57,#e5f1ff);--day-edge:light-dark(#547da2,#8daed0)}
+#assignee-wizard [data-start]:is([data-intent=assign],[data-intent=attendance]){background:var(--day-fill);color:#fff}
+#assignee-wizard [data-start][data-intent=view]{background:var(--day-soft);color:var(--day-ink)}
+#assignee-wizard #aw-header-actions{display:flex;justify-content:flex-end;gap:8px}
+#assignee-wizard #aw-header-actions [data-action=home]{order:1}
+#assignee-wizard #aw-header-actions:empty{display:none}
+#assignee-wizard #aw-return-dialog{max-width:min(440px,calc(100% - 24px));padding:22px;border:1px solid var(--aw-line);border-radius:10px;color:var(--aw-ink);background:var(--aw-bg)}
+#assignee-wizard #aw-return-dialog::backdrop{background:#0008}
+#assignee-wizard #aw-return-dialog h3{margin:0 0 12px;font-size:22px}
+#assignee-wizard #aw-attendance-impact { width:min(460px,calc(100% - 24px)); max-height:85%; padding:18px; color:var(--aw-ink); background:var(--aw-bg); border:1px solid var(--aw-line); border-radius:10px; }
+#assignee-wizard #aw-attendance-impact::backdrop { background:#0008; }
+#assignee-wizard #aw-attendance-impact ul { margin:12px 0; padding-inline-start:22px; }
+#assignee-wizard .aw-unassigned { color:light-dark(#a51d30,#ff9aa5); font-weight:700; }
+#assignee-wizard .aw-attendance-status { margin-inline-end:auto; }
+#assignee-wizard .aw-attendance-required { padding:18px 22px; }
+#assignee-wizard .aw-attendance-required button { margin-block-start:12px; }
+@media(max-width:650px){#assignee-wizard #aw-header-actions{flex-direction:column;align-items:flex-end;gap:4px}#assignee-wizard #aw-header-actions button{padding-inline:8px}#assignee-wizard #aw-header-actions [data-action=home]{order:-1}}
+#assignee-wizard .aw-attendance{display:grid;grid-template-columns:minmax(150px,1fr) minmax(0,3fr);gap:16px}
+#assignee-wizard .aw-shifts{display:grid;gap:6px}
+#assignee-wizard .aw-shifts button{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px}
+#assignee-wizard .aw-attendance button[aria-pressed=true]{background:var(--aw-green);color:var(--aw-on)}
+#assignee-wizard .aw-attendance-footer{display:flex;justify-content:flex-end;align-items:center;gap:12px;flex-wrap:wrap;margin-top:16px}
+@media(max-width:520px){
+ #assignee-wizard .aw-attendance{grid-template-columns:1fr}
+ #assignee-wizard .aw-shifts{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+#assignee-wizard .aw-attendance [data-attendee]:disabled:has(small){
+  opacity:1;
+  color:var(--aw-muted);
+  background:var(--aw-fill);
+}
+#assignee-wizard .aw-attendance [data-attendee] small{display:block;font-size:11px}
+#assignee-wizard .aw-error{color:var(--aw-ink);background:var(--aw-edit);padding:10px 12px}
+#assignee-wizard[data-layout=tablet]{display:grid;height:clamp(420px,calc(100dvh - 16px),640px);grid-template-rows:108px minmax(0,1fr);color-scheme:light dark}
+#assignee-wizard[data-layout=tablet][data-day=tomorrow]{--aw-bg:light-dark(#fff,#1c2430);--aw-ink:light-dark(#142d4a,#edf5ff);--aw-muted:light-dark(#425d79,#b3c7df);--aw-line:light-dark(#becfe3,#526a89);--aw-fill:light-dark(#edf4fc,#27384d);--aw-green:light-dark(#1e528d,#a8ceff);--aw-on:light-dark(#fff,#112a47)}
+#assignee-wizard[data-layout=tablet] .mh-wizard-context h3{margin:0;font-size:30px;font-weight:700;line-height:1.25;overflow-wrap:anywhere}
+#assignee-wizard .aw-header-meta{display:grid;justify-items:end;gap:5px}
+#assignee-wizard .aw-header-meta :empty{display:none}
+#assignee-wizard[data-layout=tablet] .aw-step{display:block;margin-top:5px;font-size:15px}
+#assignee-wizard[data-layout=tablet] #aw-content{display:grid;grid-template-rows:minmax(0,1fr) 92px;padding:0}
+#assignee-wizard[data-layout=tablet] .aw-edit-body{overflow:auto;min-width:0;padding:22px}
+#assignee-wizard .aw-review table{--aw-person-width:107.4px;font-size:20px}
+#assignee-wizard .aw-review table:has(select){--aw-person-width:5em}
+#assignee-wizard .aw-review thead th:first-child{width:auto}
+#assignee-wizard .aw-review thead th:nth-child(n+2){width:var(--aw-person-width)}
+#assignee-wizard .aw-review td{white-space:nowrap}
+#assignee-wizard .aw-review td select{font-size:inherit}
+#assignee-wizard .aw-review thead{border-top:2px solid var(--aw-green)}
+#assignee-wizard .aw-review thead th{font-weight:650}
+#assignee-wizard .aw-review table.aw-with-completion thead th:last-child{width:56px;text-align:center}
+#assignee-wizard .aw-completion{text-align:center;padding:0;color:var(--aw-muted)}
+#assignee-wizard .aw-completion label{display:grid;min-height:44px;place-items:center;cursor:pointer}
+#assignee-wizard .aw-completion input{width:24px;height:24px;margin:0;accent-color:var(--aw-green)}
+#assignee-wizard .aw-completion-done{background:light-dark(#f0f0f0,#353535)}
+@media(max-width:420px){#assignee-wizard .aw-review table{font-size:17px}}
+#assignee-wizard[data-layout=tablet] .aw-attendance{grid-template-columns:minmax(152px,1fr) minmax(0,3.2fr)}
+#assignee-wizard[data-layout=tablet] .aw-shifts{align-content:start;gap:8px}
+#assignee-wizard[data-layout=tablet] .aw-shifts button{min-height:62px}
+#assignee-wizard[data-layout=tablet] .aw-floor-grid{max-width:none;width:100%;margin:0;grid-template-columns:repeat(2,minmax(0,1fr))}
+#assignee-wizard[data-layout=tablet] .aw-names{grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+#assignee-wizard[data-layout=tablet] .aw-attendance .aw-names{grid-template-columns:repeat(5,minmax(0,1fr))}
+#assignee-wizard[data-layout=tablet] .aw-names button{min-height:84px;font-size:23px;font-weight:650}
+#assignee-wizard[data-layout=tablet] .aw-person-panel h4{font-size:21px;margin:0 0 12px;padding:6px 10px;background:var(--aw-fill);color:var(--aw-ink)}
+#assignee-wizard[data-layout=tablet] .aw-attendance [data-attendee] small{font-size:14px}
+#assignee-wizard[data-layout=tablet] .aw-floor-table td{padding:3px}
+#assignee-wizard[data-layout=tablet] .aw-floor-table button{min-height:48px}
+#assignee-wizard[data-layout=tablet][data-day=tomorrow] .aw-floor-table[data-role=sub],#assignee-wizard[data-layout=tablet][data-day=tomorrow] .aw-floor-table + .aw-person-panel[data-role=sub]{--aw-role-bg:light-dark(#c6dff8,#456d97);--aw-role-ink:light-dark(#142d4a,#fff)}
+#assignee-wizard[data-layout=tablet] .aw-footer,#assignee-wizard[data-layout=tablet] .aw-attendance-footer{grid-column:1;margin:0;padding:12px 22px;background:var(--aw-fill)}
+#assignee-wizard[data-layout=tablet] .aw-footer .aw-primary,#assignee-wizard[data-layout=tablet] .aw-attendance-footer .aw-primary{min-height:62px;min-inline-size:210px;font-size:20px;font-weight:650}
+#assignee-wizard[data-layout=tablet] .aw-footer .aw-progress{gap:clamp(3px,.55vw,6px);min-width:0}
+@media(max-width:650px){
+ #assignee-wizard[data-layout=tablet]{height:clamp(420px,calc(100dvh - 16px),900px);grid-template-rows:164px minmax(0,1fr)}
+ #assignee-wizard[data-layout=tablet] .aw-edit-body{padding:14px}
+ #assignee-wizard[data-layout=tablet] .mh-wizard-context h3{font-size:22px}
+ #assignee-wizard[data-layout=tablet] .aw-attendance,#assignee-wizard[data-layout=tablet] .aw-floor-grid{grid-template-columns:1fr}
+ #assignee-wizard[data-layout=tablet] .aw-shifts{grid-template-columns:repeat(auto-fit,minmax(105px,1fr))}
+ #assignee-wizard[data-layout=tablet] .aw-attendance .aw-names{grid-template-columns:repeat(3,minmax(0,1fr))}
+ #assignee-wizard[data-layout=tablet] .aw-names button{min-height:60px;font-size:20px}
+ #assignee-wizard[data-layout=tablet] .aw-footer{padding:5px 14px;grid-template-columns:auto 1fr;grid-template-rows:62px 12px;row-gap:3px}
+ #assignee-wizard[data-layout=tablet] .aw-footer .aw-primary{grid-row:1;grid-column:2;justify-self:end;min-inline-size:0}
+ #assignee-wizard[data-layout=tablet] .aw-footer .aw-progress{grid-row:2;grid-column:1/-1;justify-self:center}
+ #assignee-wizard[data-layout=tablet] .aw-attendance-footer{padding:8px 14px}
+}
+#assignee-wizard[data-mode=overview] {border:0; font-family:"Yu Gothic UI",Meiryo,system-ui,sans-serif;}
+#assignee-wizard[data-mode=overview] > :is(.mh-wizard-header, .mh-wizard-context) {display:none;}
+#assignee-wizard[data-mode=overview] #aw-content {padding:0;}
+#assignee-wizard[data-mode=overview] .ap-app {
+  --ap-paper:var(--aw-bg);--ap-ink:var(--aw-ink);--ap-quiet:var(--aw-muted);--ap-line:var(--aw-line);
+  --ap-day:light-dark(#234e3c,#305b46);--ap-tint:light-dark(#ebf4ee,#253b2f);
+  --ap-done:light-dark(#edf0ee,#323b36);
+  --ap-section-size:18px;--ap-column-size:15px;
+  color:var(--ap-ink);background:var(--page);font-size:var(--ap-section-size);line-height:1.4;min-height:100dvh;
+}
+#assignee-wizard[data-mode=overview] .ap-app[data-day=tomorrow] {--ap-day:light-dark(#245b85,#2d638c);--ap-tint:light-dark(#e8f2fa,#253949);}
+#assignee-wizard[data-mode=overview] .ap-app[data-day=yesterday] {--ap-day:light-dark(#515b58,#48524e);--ap-tint:light-dark(#f7e5e8,#472b32);}
+#assignee-wizard[data-mode=overview] .ap-app[data-day=yesterday] {--ap-accent:#8b2f45;}
+#assignee-wizard[data-mode=overview] h2,#assignee-wizard[data-mode=overview] h3,#assignee-wizard[data-mode=overview] p {margin:0;}
+#assignee-wizard[data-mode=overview] button {
+  min-height:44px;padding:6px 12px;border:1px solid var(--ap-line);border-radius:5px;
+  background:var(--ap-paper);color:var(--ap-ink);font:inherit;
+}
+#assignee-wizard[data-mode=overview] button:hover {background:var(--ap-tint);}
+#assignee-wizard[data-mode=overview] [hidden] {display:none!important;}
+#assignee-wizard[data-mode=overview] .ap-header {
+  --ap-header-accent: var(--ap-accent, var(--ap-day));
+  position: sticky; top: 0; z-index: 1; margin-inline: -12px;
+}
+#assignee-wizard[data-mode=overview] .ap-date-context {font-size:13px;margin-inline-end:auto;}
+#assignee-wizard[data-mode=overview] .ap-nav {
+  display:flex;justify-content:flex-end;align-items:center;flex-wrap:wrap;gap:5px;
+  padding:12px clamp(12px, 4vw, 36px) 10px var(--mh-date-gutter);
+  background:var(--page);font-size:15px;
+}
+#assignee-wizard[data-mode=overview] .ap-days {display:grid;grid-template-columns:repeat(3,4.75em);gap:5px;}
+#assignee-wizard[data-mode=overview] .ap-days button {font-weight:700;white-space:nowrap;padding-inline:4px;}
+#assignee-wizard[data-mode=overview] .ap-action-slot {display:grid;inline-size:7.5em;}
+#assignee-wizard[data-mode=overview] .ap-action-slot button {white-space:nowrap;}
+#assignee-wizard[data-mode=overview] .ap-read-only {display:grid;place-items:center;padding:6px 12px;font-weight:700;white-space:nowrap;}
+#assignee-wizard[data-mode=overview] .ap-header button {background:var(--paper);border-color:var(--ap-header-accent);color:var(--ink);}
+#assignee-wizard[data-mode=overview] .ap-header button:hover {background:var(--ap-tint);}
+#assignee-wizard[data-mode=overview] .ap-days button[aria-pressed=true] {background:var(--ap-header-accent);color:#fff;}
+#assignee-wizard[data-mode=overview] .ap-body {padding:0 16px 14px;overflow:visible;height:auto;max-height:none;}
+#assignee-wizard[data-mode=overview] .ap-overview,#assignee-wizard[data-mode=overview] .ap-layout,
+#assignee-wizard[data-mode=overview] .ap-side,#assignee-wizard[data-mode=overview] .ap-pair {display:grid;gap:16px;min-width:0;}
+#assignee-wizard[data-mode=overview] .ap-layout {margin-top:16px;}
+#assignee-wizard[data-mode=overview] .ap-closure-history {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:8px 12px;margin-bottom:12px;background:var(--ap-tint);}
+#assignee-wizard[data-mode=overview] .ap-side {align-content:start;}
+#assignee-wizard[data-mode=overview] .ap-pair {grid-template-columns:1fr 1fr;}
+#assignee-wizard[data-mode=overview] .ap-section-title {padding:6px;background:var(--ap-tint);border-top:2px solid var(--ap-day);border-bottom:1px solid var(--ap-line);}
+#assignee-wizard[data-mode=overview] :is(.ap-section-title,thead th.ap-table-title) {font-size:var(--ap-section-size);font-weight:700;color:var(--ap-ink);}
+#assignee-wizard[data-mode=overview] .ap-shifts {display:grid;grid-template-columns:minmax(0,1.4fr) repeat(4,minmax(0,1fr));gap:0;margin:0;padding:12px 0;border-bottom:1px solid var(--ap-line);}
+#assignee-wizard[data-mode=overview] .ap-shifts > div {min-width:0;padding:0 8px;border-right:1px solid var(--ap-line);}
+#assignee-wizard[data-mode=overview] .ap-shifts > div:last-child {border:0;}
+#assignee-wizard[data-mode=overview] .ap-shifts dd {display:flex;flex-wrap:wrap;column-gap:.45em;margin:4px 0 0;font-weight:400;}
+#assignee-wizard[data-mode=overview] .ap-shifts dd span {white-space:nowrap;}
+#assignee-wizard[data-mode=overview] table {width:100%;table-layout:fixed;border-collapse:collapse;font:inherit;}
+#assignee-wizard[data-mode=overview] :is(table,.ap-shifts) {background:var(--ap-paper);}
+#assignee-wizard[data-mode=overview] th,#assignee-wizard[data-mode=overview] td {padding:5px 6px;border-bottom:1px solid var(--ap-line);text-align:left;overflow-wrap:anywhere;}
+#assignee-wizard[data-mode=overview] :is(thead th,.ap-group th,.ap-shifts dt) {color:var(--ap-quiet);font-size:var(--ap-column-size);font-weight:600;}
+#assignee-wizard[data-mode=overview] tbody th {background:transparent;font-weight:600;}
+#assignee-wizard[data-mode=overview] .ap-group th {color:var(--ap-day);}
+#assignee-wizard[data-mode=overview] .ap-tasks col:nth-child(1) {width:31%;}
+#assignee-wizard[data-mode=overview] .ap-tasks col:nth-child(2) {width:22%;}
+#assignee-wizard[data-mode=overview] .ap-tasks col:nth-child(4) {width:56px;}
+#assignee-wizard[data-mode=overview] .ap-handoff col:nth-child(2) {width:8em;}
+#assignee-wizard[data-mode=overview] .ap-handoff col:nth-child(3) {width:90px;}
+#assignee-wizard[data-mode=overview] .ap-floor col:first-child {width:calc(var(--ap-section-size) * 6 + 12px);}
+#assignee-wizard[data-mode=overview] .ap-floor tr > :nth-child(n+3) {border-left:1px solid var(--ap-line);}
+#assignee-wizard[data-mode=overview] thead th:first-child {width:auto;}
+#assignee-wizard[data-mode=overview] .ap-clean col:nth-child(3) {width:56px;}
+#assignee-wizard[data-mode=overview] .ap-floor-person {display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:0 2px;}
+#assignee-wizard[data-mode=overview] .ap-names {overflow-wrap:normal;}
+#assignee-wizard[data-mode=overview] .ap-names span {display:inline-block;white-space:nowrap;}
+#assignee-wizard[data-mode=overview] .ap-check-cell {text-align:center;padding:0 3px;}
+#assignee-wizard[data-mode=overview] .ap-completion-heading {text-align:center;white-space:nowrap;}
+#assignee-wizard[data-mode=overview] .ap-check {display:inline-grid;place-items:center;min-width:44px;min-height:44px;vertical-align:middle;}
+#assignee-wizard[data-mode=overview] input[type=checkbox] {width:24px;height:24px;margin:0;padding:0;accent-color:var(--ap-day);}
+#assignee-wizard[data-mode=overview] .aw-completion-done {background:var(--ap-done);}
+#assignee-wizard[data-mode=overview] .ap-note {color:var(--ap-quiet);}
+#assignee-wizard[data-mode=overview] .ap-text-field {display:flex;align-items:center;justify-content:space-between;gap:3px;min-width:0;}
+#assignee-wizard[data-mode=overview] .ap-handoff .ap-text-field {min-height:var(--ap-edit-target,44px);}
+#assignee-wizard[data-mode=overview] .ap-detail {min-width:0;min-height:0;padding:0;border:0;border-radius:0;background:transparent;color:var(--ap-ink);text-align:left;text-decoration:underline;text-underline-offset:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+#assignee-wizard[data-mode=overview] .ap-pencil {flex:none;display:inline-grid;place-items:center;width:44px;min-height:var(--ap-edit-target,44px);padding:0;border-color:transparent;background:transparent;color:var(--ap-quiet);}
+#assignee-wizard[data-mode=overview] .ap-status {display:flex;flex-wrap:wrap;gap:8px 18px;padding:0 16px 10px;font-size:.8em;color:var(--ap-quiet);}
+#assignee-wizard[data-mode=overview] .ap-dialog {width:min(560px,calc(100% - 32px));padding:20px;border:1px solid var(--ap-line);border-radius:8px;background:var(--ap-paper);color:var(--ap-ink);font-size:18px;}
+#assignee-wizard[data-mode=overview] .ap-dialog::backdrop {background:#0008;}
+#assignee-wizard[data-mode=overview] .ap-dialog h3 {font-size:22px;}
+#assignee-wizard[data-mode=overview] .ap-dialog p {margin:12px 0;white-space:pre-wrap;overflow-wrap:anywhere;}
+#assignee-wizard[data-mode=overview] .ap-dialog label {display:block;margin:10px 0 4px;}
+#assignee-wizard[data-mode=overview] .ap-dialog textarea {display:block;width:100%;padding:10px;resize:vertical;border:1px solid var(--ap-line);border-radius:5px;color:var(--ap-ink);background:var(--ap-paper);font:inherit;}
+#assignee-wizard[data-mode=overview] .ap-dialog-actions {display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:12px;}
+#assignee-wizard[data-mode=overview] .ap-save-text,#assignee-wizard[data-mode=overview] .ap-save-text:hover {background:var(--ap-day);color:#fff;}
+#assignee-wizard[data-mode=overview] [data-overview-error] {color:light-dark(#a52121,#ffb3b3);}
+@media(min-width:1100px) {
+  #assignee-wizard[data-mode=overview] .ap-app {--ap-section-size:clamp(16px,1.3vw,24px);--ap-column-size:clamp(14px,1.1vw,20px);--ap-edit-target:26px;line-height:1.25;}
+  #assignee-wizard[data-mode=overview] .ap-overview,#assignee-wizard[data-mode=overview] .ap-layout {grid-template-columns:minmax(0,1.08fr) minmax(0,1fr);}
+  #assignee-wizard[data-mode=overview] th,#assignee-wizard[data-mode=overview] td {padding-block:2px;}
+  #assignee-wizard[data-mode=overview] .ap-check {min-height:clamp(26px,1.8vw,34px);min-width:34px;}
+  #assignee-wizard[data-mode=overview] input[type=checkbox] {width:clamp(18px,1.3vw,24px);height:clamp(18px,1.3vw,24px);}
+  #assignee-wizard[data-mode=overview] .ap-pencil {width:30px;}
+}
+@media(min-width:1100px) and (pointer:coarse) {
+  #assignee-wizard[data-mode=overview] .ap-app {--ap-section-size:18px;--ap-column-size:15px;--ap-edit-target:44px;line-height:1.4;}
+  #assignee-wizard[data-mode=overview] .ap-overview,#assignee-wizard[data-mode=overview] .ap-layout {grid-template-columns:1fr;}
+  #assignee-wizard[data-mode=overview] .ap-check {min-width:44px;min-height:44px;}
+  #assignee-wizard[data-mode=overview] .ap-pencil {width:44px;}
+}
+@media(max-width:600px) {
+  #assignee-wizard[data-mode=overview] .ap-body {padding:0 8px 10px;}
+  #assignee-wizard[data-mode=overview] .ap-shifts {grid-template-columns:repeat(3,minmax(0,1fr));row-gap:10px;}
+  #assignee-wizard[data-mode=overview] .ap-pair {grid-template-columns:1fr;}
+  #assignee-wizard[data-mode=overview] .ap-handoff col:nth-child(2) {width:80px;}
+  #assignee-wizard[data-mode=overview] .ap-handoff col:nth-child(3) {width:60px;}
+  #assignee-wizard[data-mode=overview] .ap-floor col:first-child {width:27%;}
+  #assignee-wizard[data-mode=overview] .ap-tasks {font-size:16px;}
+}
+
+
+#assignee-wizard[data-mode=overview] .ap-layout thead th {background:var(--ap-tint);border-top:2px solid var(--ap-day);padding-block:6px;}
+@media(min-width:1100px) and (not (pointer:coarse)) {
+  #assignee-wizard[data-mode=overview] .ap-body {padding-block-end:5px;}
+  #assignee-wizard[data-mode=overview] .ap-layout {margin-top:6px;}
+  #assignee-wizard[data-mode=overview] .ap-side {gap:8px;}
+  #assignee-wizard[data-mode=overview] .ap-shifts {padding-block:6px;}
+  #assignee-wizard[data-mode=overview] .ap-section-title {padding-block:5px;}
+  #assignee-wizard[data-mode=overview] .ap-layout thead th {padding-block:5px;}
+  #assignee-wizard[data-mode=overview] :is(.ap-handoff,.ap-tasks,.ap-small) tbody :is(th,td) {padding-block:1px;}
+  #assignee-wizard[data-mode=overview] .ap-floor tbody :is(th,td) {padding-block:1.5px;}
+  #assignee-wizard[data-mode=overview] .ap-check {min-height:clamp(25px,1.7vw,32px);}
+}
+
+#matsudaya-service-hub .mh-screen.mh-service-screen{padding:0 12px 12px}
+#matsudaya-service-hub #assignee-wizard { border-top:0; }
+#matsudaya-service-hub #assignee-wizard > .mh-wizard-header { margin-inline:-13px; }
+#matsudaya-service-hub #assignee-wizard .mh-wizard-context {
+  justify-content:space-between; gap:4px 16px;
+  padding-inline: calc(var(--mh-date-gutter) - 13px) calc(var(--mh-header-end) - 13px);
+  border-bottom: 0;
+}
+#matsudaya-service-hub .mh-wizard-context:has(#aw-header-title:empty):has(#aw-header-actions:empty):has(#aw-status[hidden]) { display:none; }
+#matsudaya-service-hub #aw-header-title:empty { display:none; }
+#matsudaya-service-hub #aw-header-title { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 12px; }
+#matsudaya-service-hub #aw-header-title h3 { margin:0; font-size:24px; }
+#matsudaya-service-hub #aw-header-title .aw-step { margin:0; }
+#matsudaya-service-hub #aw-header-title:empty + .aw-header-meta { margin-inline-start:auto; }
+#assignee-wizard{color-scheme:light dark}
+#assignee-wizard[data-layout=tablet]{height:auto;display:block}
+#assignee-wizard[data-layout=tablet] :is(#aw-content,.aw-edit-body){height:auto;overflow:visible}
+#assignee-wizard .aw-home{min-height:0;padding:6px 0;gap:18px}
+#assignee-wizard[data-date-picker] { background:var(--page);border-color:transparent; }
+#assignee-wizard[data-date-picker] #aw-content { padding-block:0; }
+#assignee-wizard[data-date-picker] .aw-home { min-block-size:clamp(300px, calc(100dvh - 90px), 416px); }
+#assignee-wizard .aw-picker-result { width:min(100%,880px);margin-inline:auto; }
+#assignee-wizard .ap-app{min-height:0}
+#assignee-wizard td button[data-review-task]{padding:3px 5px;width:100%;font-size:21px;line-height:1.25;white-space:normal;overflow-wrap:anywhere}
+@media(max-width:850px){#assignee-wizard .aw-review{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:500px){#assignee-wizard .aw-review table{--aw-person-width:calc(28.8% + 0.6px)}}
+#assignee-wizard #aw-demo-names{width:min(380px,92%);max-height:85%;background:var(--aw-bg);color:var(--aw-ink);border-color:var(--aw-line);border-radius:10px}
+#assignee-wizard #aw-demo-names [data-review-close]{margin-top:8px}
+@media(max-width:950px){#assignee-wizard .ap-layout{display:block}}
+@media(max-width:600px){#assignee-wizard .aw-attendance{grid-template-columns:1fr}#assignee-wizard :is(.ap-layout,.ap-overview,.ap-pair){display:block}}
+/* A stable landscape frame for the tablet preview. */
+#matsudaya-service-hub { height: clamp(555px, 100dvh, 680px); grid-template-rows: minmax(0, 1fr); }
+#matsudaya-service-hub .mh-rail { min-height: 0; overflow-y: auto; }
+#matsudaya-service-hub .mh-main { overscroll-behavior-y: contain; }
+#assignee-wizard[data-mode=overview] :is(td, tbody th, .ap-shifts dd),
+#assignee-wizard .aw-review :is(td, tbody th) { font-size: 15px; }
+@media(max-width:740px) {
+  #matsudaya-service-hub { grid-template-rows: auto minmax(0, 1fr); }
+}
+</style>
+
+<section id="hub-pages-access" aria-label="客室台帳への接続"
+    style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:6px 12px;font:14px system-ui;background:#f4f4ed">
+    <button id="hub-pages-login" type="button" style="min-height:42px;padding:0 12px">Googleで接続</button>
+    <button id="hub-pages-logout" type="button" style="min-height:42px;padding:0 12px" hidden>接続解除</button>
+    <span id="hub-pages-status" role="status"></span>
+  </section><div id="matsudaya-service-hub">
+  <aside class="mh-rail">
+    <div class="mh-brand">
+      <div class="mh-brand-name" lang="en">Matsudaya Hotel</div>
+    </div>
+    <nav class="mh-nav" aria-label="業務メニュー">
+      <button type="button" data-go="home" aria-current="page"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 10 9-7 9 7v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 21v-7h6v7"/></svg>ホーム</button>
+      <button type="button" data-go="attendance"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2m20 0v-2a4 4 0 0 0-3-4m-3-12a4 4 0 0 1 0 8"/><circle cx="9" cy="7" r="4"/></svg>出勤者</button>
+      <button type="button" data-go="assign"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18m-9 3v5m-2.5-2.5h5"/></svg>担当割り</button>
+      <button type="button" data-go="progress"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="3" width="8" height="4" rx="1"/><path d="M8 5H6a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M8 12h.01M8 16h.01M12 12h4m-4 4h4"/></svg>担当・進捗</button>
+      <button type="button" data-go="rooms"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 18v3m18-3v3M3 14V7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v7M7 13V9h10v4m-5-4v4"/><rect x="2" y="13" width="20" height="5" rx="1"/></svg>客室点検</button>
+      <button type="button" data-go="map"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>全館状況</button>
+    </nav>
+    <div class="mh-rail-footer">
+      <nav class="mh-nav" aria-label="設定メニュー">
+        <button type="button" data-go="admin"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="m10 3-.6 2.5-2 .9L5 5.6 3.4 8.4l1.8 1.8v2.4l-1.8 1.8L5 17.2l2.4-.8 2 .9.6 2.7h4l.6-2.7 2-.9 2.4.8 1.6-2.8-1.8-1.8v-2.4l1.8-1.8L19 5.6l-2.4.8-2-.9L14 3z"/></svg>セッティング</button>
+      </nav>
+      <footer class="mh-next350">NEXT350</footer>
+    </div>
+  </aside>
+
+  <main class="mh-main" tabindex="0" aria-label="業務画面">
+    <template id="mh-date-band-template">
+      <div class="mh-date-band-main">
+        <div class="mh-date-heading"><h1 class="mh-page-name"></h1><div class="mh-calendar-date"><time class="mh-target-date"></time><span class="mh-muted" data-mh-rokuyo hidden></span></div></div>
+        <div class="mh-weather" aria-label="山口市の天気・表示例">
+          <span class="mh-weather-place">山口市の天気</span>
+          <span class="mh-weather-item"><b>今日</b><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M19 5l-1.5 1.5m-11 11L5 19"/></svg>晴れ</span>
+          <span class="mh-weather-item"><b>明日</b><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 13a9 9 0 0 1 18 0zM12 13v6a2 2 0 0 0 4 0"/></svg>雨</span>
+        </div>
+      </div>
+    </template>
+    <section class="mh-screen mh-home" data-screen="home" aria-label="業務ホーム">
+      <header class="mh-date-band" data-mh-page="ホーム"></header>
+      <div class="mh-home-body">
+        <section class="mh-home-card mh-attendance" aria-labelledby="mh-attendance-title">
+          <div class="mh-home-title"><h2 id="mh-attendance-title">今日の出勤者</h2><button class="mh-home-pencil" type="button" data-go="attendance" data-home-action="attendance" aria-label="本日の出勤者を編集"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 4 4M4 20l1-5L16 4a2.8 2.8 0 0 1 4 4L9 19z"/></svg></button></div>
+          <dl data-home-attendance></dl>
+        </section>
+        <section class="mh-home-card mh-home-note" aria-labelledby="mh-handover-title">
+          <div class="mh-home-title"><h2 id="mh-handover-title">今日の申し送り</h2></div>
+          <div data-home-handover></div>
+          <template data-home-handover-row>
+            <div class="mh-handover-row">
+              <div class="mh-handover-view">
+                <p></p>
+                <div class="mh-handover-controls">
+                  <button class="mh-handover-full" type="button" hidden>全文</button>
+                  <button class="mh-home-pencil" type="button"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 4 4M4 20l1-5L16 4a2.8 2.8 0 0 1 4 4L9 19z"/></svg></button>
+                </div>
+              </div>
+              <form class="mh-handover-form" hidden>
+                <textarea rows="3"></textarea>
+                <p role="alert"></p>
+                <div class="mh-handover-actions"><button type="button">取消</button><button type="submit">保存</button></div>
+              </form>
+            </div>
+          </template>
+          <dialog class="mh-handover-reader" aria-labelledby="mh-handover-reader-title">
+            <header><h2 id="mh-handover-reader-title"></h2><form method="dialog"><button class="mh-action" autofocus>閉じる</button></form></header>
+            <p data-home-handover-body></p>
+          </dialog>
+        </section>
+        <section class="mh-home-card mh-home-progress" aria-labelledby="mh-home-progress-title">
+          <div class="mh-home-title"><h2 id="mh-home-progress-title">今日の進捗</h2></div>
+          <div class="mh-home-progress-body">
+            <div><h3>完了した業務</h3><p><strong class="mh-home-count" data-home-completed></strong> 件</p>
+              <meter data-home-meter aria-label="業務の完了率" min="0" max="1" value="0"></meter>
+            </div>
+            <div>
+              <div class="mh-home-room-status"><h3>出発後確認が未登録</h3><strong class="mh-home-count" data-home-pending-count></strong></div>
+              <ul class="mh-home-rooms" data-home-pending></ul>
+            </div>
+            <details class="mh-home-remaining" data-home-remaining hidden>
+              <summary class="cursor-interaction" data-home-remaining-label></summary>
+              <ul data-home-remaining-list></ul>
+            </details>
+          </div>
+        </section>
+      </div>
+    </section>
+
+<section class="mh-screen mh-service-screen" data-screen="service" aria-label="接客サービスの担当割り付け" hidden>
+<div id="assignee-wizard" aria-label="接客サービスの担当管理" style="box-sizing:border-box">
+  <header class="mh-date-band mh-wizard-header"></header>
+  <div class="mh-wizard-context">
+    <div id="aw-header-title"></div>
+    <div class="aw-header-meta">
+      <div id="aw-header-actions"></div>
+      <span id="aw-status" role="status" hidden></span>
+    </div>
+  </div>
+  <p class="aw-error" data-aw-storage-error role="alert" hidden></p>
+  <div id="aw-content"></div>
+  <dialog id="aw-return-dialog" aria-labelledby="aw-return-title">
+    <h3 id="aw-return-title">未保存の変更があります</h3>
+    <p>変更を破棄してトップへ戻りますか？</p>
+    <div class="aw-actions">
+      <button type="button" data-action="cancel-home" autofocus>入力を続ける</button>
+      <button type="button" data-action="discard-home">変更を破棄して戻る</button>
+    </div>
+  </dialog>
+  <dialog id="aw-attendance-impact" aria-labelledby="aw-attendance-impact-title">
+    <h3 id="aw-attendance-impact-title">担当が外れる業務</h3>
+    <p>出勤者を保存し、以下の担当を「未割当」に戻します。</p>
+    <ul data-attendance-impact></ul>
+    <div class="aw-actions"><button type="button" data-action="cancel-attendance" autofocus>選択に戻る</button><button type="button" class="aw-primary" data-action="confirm-attendance">未割当にして保存</button></div>
+  </dialog>
+  <dialog id="aw-demo-names" aria-label="氏名を選ぶ"><h3></h3><div data-review-options></div><button type="button" data-review-close>閉じる</button></dialog>
+</div>
+<script id="aw-source" type="application/json">{"tasks":[{"id":"task-13","group":"ミーティング前の業務","name":"朝刊"},{"id":"task-14","group":"ミーティング前の業務","name":"パントリー掃除"},{"id":"task-15","group":"ミーティング前の業務","name":"アメニティ補充"},{"id":"task-16","group":"ミーティング前の業務","name":"おしぼり補充"},{"id":"task-17","group":"ミーティング前の業務","name":"風呂そうじ"},{"id":"task-18","group":"ミーティング前の業務","name":"ベッドメイク"},{"id":"task-20","group":"共通業務","name":"庭園入口清掃"},{"id":"task-21","group":"共通業務","name":"つくばい掃除"},{"id":"task-22","group":"共通業務","name":"ロクシタン補充"},{"id":"task-23","group":"共通業務","name":"ラウンジ準備"},{"id":"task-24","group":"共通業務","name":"ドリンク補充"},{"id":"task-25","group":"共通業務","name":"化粧水補充"},{"id":"floor-13-27","group":"リネン","name":"1階 リネン"},{"id":"floor-13-34","group":"ベッドメイク","name":"1階 ベッドメイク"},{"id":"floor-13-41","group":"客室点検","name":"1階 客室点検"},{"id":"floor-14-27","group":"リネン","name":"2階 リネン"},{"id":"floor-14-34","group":"ベッドメイク","name":"2階 ベッドメイク"},{"id":"floor-14-41","group":"客室点検","name":"2階 客室点検"},{"id":"floor-15-27","group":"リネン","name":"3階 リネン"},{"id":"floor-15-34","group":"ベッドメイク","name":"3階 ベッドメイク"},{"id":"floor-15-41","group":"客室点検","name":"3階 客室点検"},{"id":"floor-16-27","group":"リネン","name":"4階 リネン"},{"id":"floor-16-34","group":"ベッドメイク","name":"4階 ベッドメイク"},{"id":"floor-16-41","group":"客室点検","name":"4階 客室点検"},{"id":"floor-17-27","group":"リネン","name":"5階 リネン"},{"id":"floor-17-34","group":"ベッドメイク","name":"5階 ベッドメイク"},{"id":"floor-17-41","group":"客室点検","name":"5階 客室点検"},{"id":"floor-18-27","group":"リネン","name":"6階 リネン"},{"id":"floor-18-34","group":"ベッドメイク","name":"6階 ベッドメイク"},{"id":"floor-18-41","group":"客室点検","name":"6階 客室点検"},{"id":"clean-21","group":"清掃業務","name":"快活楼"},{"id":"common-21","group":"共通業務","name":"お茶出し"},{"id":"clean-22","group":"清掃業務","name":"錦旗"},{"id":"common-22","group":"共通業務","name":"客室案内"},{"id":"clean-23","group":"清掃業務","name":"花柏の湯"},{"id":"common-23","group":"共通業務","name":"朝お見送り"},{"id":"clean-24","group":"清掃業務","name":"維新の湯"}],"people":[],"front":[]}</script>
+</section>
+    <section class="mh-screen mh-room-screen" data-screen="rooms" aria-label="客室点検と全館状況" hidden>
+      <div id="matsudaya-status-design"></div>
+    </section>
+
+    <section class="mh-screen mh-admin-screen" data-screen="admin" aria-label="セッティング" hidden>
+      <header class="mh-date-band" data-mh-page="セッティング"></header>
+      <section class="mh-panel">
+        <h2 id="mh-mode-title">モード</h2>
+        <div class="mh-mode-options" role="group" aria-labelledby="mh-mode-title">
+          <button type="button" class="mh-action" data-demo-mode="front" aria-pressed="false">フロント</button>
+          <button type="button" class="mh-action" data-demo-mode="service" aria-pressed="true">サービス</button>
+        </div>
+      </section>
+      <dialog class="mh-front-code" aria-labelledby="mh-front-code-title">
+        <form>
+          <h2 id="mh-front-code-title">フロントに切り替える</h2>
+          <label for="mh-front-code-input">パスコード（数字4桁）</label>
+          <input id="mh-front-code-input" type="password" inputmode="numeric" autocomplete="off" maxlength="4" pattern="[0-9]{4}" aria-describedby="mh-front-code-error" required autofocus>
+          <p id="mh-front-code-error" role="alert"></p>
+          <div class="mh-front-code-actions">
+            <button type="button" class="mh-action" data-front-cancel>取消</button>
+            <button type="submit" class="mh-action mh-primary">切り替える</button>
+          </div>
+        </form>
+      </dialog>
+      <p class="mh-muted mh-admin-subtitle">管理画面の構成例</p>
+      <div class="mh-split">
+        <section class="mh-panel"><h2>CheckNest テスト画面</h2><p class="mh-muted">検証用の客室点検</p><p>room-check</p></section>
+        <section class="mh-panel"><h2>連動スプレッドシート</h2><p class="mh-muted">CheckNest テスト画面の保存先</p><p>CheckNest_MA3_test ／ Sheeet1</p></section>
+      </div>
+    </section>
+  </main>
+</div>
+
+<script>
+const pagesConnection = (() => {
+  const api = 'https://script.google.com/macros/s/AKfycbwOqDZPplQZyrRVHhJEohcQK3MwZC9UJndsMUHNQstGUD4VLJUM9PobHQmufc62Ycsf5A/exec?hubApi=1';
+  const authUrl = 'https://script.google.com/macros/s/AKfycbwqC986zCD0MRy6izxeNr2zl03Ds5YDGDk9Rq283LaHIMw3SqN4tklOcuVOwgXk3nAZoQ/exec';
+  const sessionKey = 'matsudaya-rooms-session';
+  const proofKey = 'matsudaya-rooms-proof';
+  const login = document.getElementById('hub-pages-login');
+  const logout = document.getElementById('hub-pages-logout');
+  const status = document.getElementById('hub-pages-status');
+  const hex = bytes => Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+  let session = sessionStorage.getItem(sessionKey);
+  function showStatus(message) {
+    status.textContent = message;
+    login.hidden = !!session;
+    logout.hidden = !session;
+  }
+  async function send(action, payload = {}) {
+    const result = await fetch(api, {
+      method: 'POST', credentials: 'omit', cache: 'no-store', redirect: 'follow',
+      headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+      body: JSON.stringify({ action, ...payload })
+    });
+    const reply = await result.json();
+    if (!reply.ok) {
+      if (reply.auth) {
+        session = null;
+        sessionStorage.removeItem(sessionKey);
+        showStatus('Googleで接続し直してください。');
+      }
+      throw new Error(reply.message || '客室台帳に接続できませんでした。');
+    }
+    return reply.data;
+  }
+  login.addEventListener('click', async () => {
+    login.disabled = true;
+    try {
+      const proof = hex(crypto.getRandomValues(new Uint8Array(32)));
+      const challenge = hex(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(proof))));
+      localStorage.setItem(proofKey, JSON.stringify({ proof, challenge, expires: Date.now() + 600000 }));
+      location.assign(authUrl + '?view=service-hub-auth&challenge=' + challenge);
+    } catch {
+      showStatus('Google認証画面を開けませんでした。');
+      login.disabled = false;
+    }
+  });
+  logout.addEventListener('click', async () => {
+    logout.disabled = true;
+    try {
+      if (session) await send('logout', { session });
+    } finally {
+      sessionStorage.removeItem(sessionKey);
+      location.reload();
+    }
+  });
+  async function connect() {
+    const grant = /^#grant=([a-f0-9]{64})\.([a-f0-9]{64})$/.exec(location.hash);
+    if (!grant) {
+      showStatus(session ? '接続済み' : '客室点検・全館状況を使うにはGoogleで接続してください。');
+      return;
+    }
+    history.replaceState(null, '', location.pathname + location.search);
+    login.disabled = true;
+    showStatus('Google認証を確認しています…');
+    try {
+      const pending = JSON.parse(localStorage.getItem(proofKey) || 'null');
+      if (!pending || pending.challenge !== grant[2] || Date.now() > pending.expires) throw new Error();
+      localStorage.removeItem(proofKey);
+      session = await send('redeem', { grant: grant[1], proof: pending.proof });
+      sessionStorage.setItem(sessionKey, session);
+      showStatus('接続済み');
+    } catch {
+      showStatus('接続できませんでした。「Googleで接続」から開き直してください。');
+    } finally {
+      login.disabled = false;
+    }
+  }
+  const ready = connect();
+  return {
+    async call(action, edit) {
+      await ready;
+      if (!session) throw new Error('上部の「Googleで接続」を押してください。');
+      try {
+        return await send(action, { session, edit });
+      } catch (error) {
+        if (error instanceof TypeError || error instanceof SyntaxError) {
+          throw new Error('客室台帳に接続できませんでした。通信状況を確認してください。');
+        }
+        throw error;
+      }
+    }
+  };
+})();
+
+const hubDemoToday = '2026-11-29';
+const hubDemoRokuyo = {'2026-11-28': '大安', [hubDemoToday]: '赤口', '2026-11-30': '先勝'};
+const hubDateFormatter = new Intl.DateTimeFormat('ja-JP', {
+  timeZone: 'Asia/Tokyo', year: 'numeric', month: 'numeric', day: 'numeric', weekday: 'short'
+});
+function setHubDate(element, date) {
+  const parts = Object.fromEntries(hubDateFormatter.formatToParts(new Date(date + 'T12:00:00+09:00'))
+    .map(({type, value}) => [type, value]));
+  const rokuyo = element.nextElementSibling;
+  rokuyo.textContent = hubDemoRokuyo[date] ?? '';
+  rokuyo.hidden = !rokuyo.textContent;
+  element.dateTime = date;
+  element.textContent = `${parts.year}年${parts.month}月${parts.day}日（${parts.weekday}）`;
+}
+
+function mountHubDateBand(header, title, date = hubDemoToday) {
+  const band = document.getElementById('mh-date-band-template').content.firstElementChild.cloneNode(true);
+  band.querySelector('.mh-page-name').textContent = title;
+  setHubDate(band.querySelector('.mh-target-date'), date);
+  header.prepend(band);
+  return band;
+}
+
+window.mountAssignmentOverview = function (host, initial, hooks) {
+  let snapshot = initial;
+  let editing = null;
+  let saving = false;
+  const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, char =>
+    ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[char]);
+  const today = () => hubDemoToday;
+  const writable = () => snapshot.date >= today();
+  const hiddenTaskId = "task-13";
+  const primaryTasks = snapshot.tasks.filter(task => task.id.startsWith("task-") && task.id !== hiddenTaskId);
+  host.innerHTML = '<div class="ap-app"><div class="ap-header"><header class="mh-date-band"></header>' +
+    '<div class="ap-nav"><span class="ap-date-context" hidden></span><div class="ap-days" role="group" aria-label="表示する日付"></div>' +
+    '<div class="ap-action-slot"><button type="button" data-overview-action="edit">担当を修正</button><span class="ap-read-only" hidden>閲覧専用</span></div></div></div>' +
+    '<div class="ap-body aw-edit-body"></div><div class="ap-status"><span id="aw-completion-count"></span><span id="aw-completion-status" role="status"></span></div>' +
+    '<dialog class="ap-dialog" aria-labelledby="overview-text-title"><h3 id="overview-text-title"></h3>' +
+    '<p data-overview-full></p><form method="dialog" data-overview-read><div class="ap-dialog-actions"><button>閉じる</button></div></form>' +
+    '<form data-overview-form hidden><label for="overview-text-input">本文</label><textarea id="overview-text-input" rows="6"></textarea>' +
+    '<p data-overview-error role="alert"></p><div class="ap-dialog-actions"><button type="button" data-overview-cancel>キャンセル</button><button class="ap-save-text">保存</button></div></form></dialog></div>';
+  const element = host.querySelector(".ap-app");
+  const band = mountHubDateBand(element.querySelector(".ap-header > .mh-date-band"), "担当・進捗", snapshot.date);
+  const targetDate = band.querySelector(".mh-target-date");
+  const body = element.querySelector(".ap-body");
+  const dialog = element.querySelector("dialog");
+  const form = dialog.querySelector("[data-overview-form]");
+  const input = form.querySelector("textarea");
+
+  function personNames(value) {
+    const names = [value?.main, value?.sub].filter(name => name && !["ーー","－－","--"].includes(name));
+    return names.length ? names.map(name => '<span' + (name === '未割当' ? ' class="aw-unassigned"' : '') + '>' + escapeHtml(name) + '</span>').join('<span aria-hidden="true">／</span>') : '<span class="ap-note">ーー</span>';
+  }
+
+  function check(id, label) {
+    if (!Object.hasOwn(snapshot.completion, id)) return "";
+    const checked = snapshot.completion[id];
+    if (!writable()) return '<span class="ap-note" aria-label="' + escapeHtml(label) + (checked ? ' 完了">済' : ' 未完了">未') + '</span>';
+    return '<label class="ap-check"><input type="checkbox" data-completion="' + id + '" aria-label="' + escapeHtml(label) + 'の完了"' + (checked ? " checked" : "") + '></label>';
+  }
+
+  function done(id) { return snapshot.completion[id] ? ' class="aw-completion-done"' : ""; }
+
+  function field(id) {
+    if (id.startsWith("handover-")) {
+      const note = snapshot.handover.find(row => row.id === id);
+      return {label:"申し送り事項 " + (Number(id.split("-")[1]) + 1), text:note?.text ?? ""};
+    }
+    return {label:(snapshot.tasks.find(task => task.id === id)?.name ?? "") + "の特記事項", text:snapshot.notes[id] ?? ""};
+  }
+
+  function textCell(id) {
+    const {text, label} = field(id);
+    const preview = text ? '<button type="button" class="ap-detail" data-overview-read-text="' + id + '">' + escapeHtml(text.replace(/\r?\n/g," ")) + '</button>' : '<span class="ap-note">—</span>';
+    const pencil = writable() ? '<button type="button" class="ap-pencil" data-overview-edit-text="' + id + '" aria-label="' + escapeHtml(label) + 'を編集"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 4 4M4 20l1-5L16 4a2.8 2.8 0 0 1 4 4L9 19z"/></svg></button>' : "";
+    return '<div class="ap-text-field">' + preview + pencil + '</div>';
+  }
+
+  function taskTable() {
+    const rows = primaryTasks.map(task => {
+      return '<tr data-completion-item="' + task.id + '"' + done(task.id) + '><th scope="row">' + escapeHtml(task.name) +
+        '</th><td class="ap-names">' + personNames(snapshot.assignments[task.id]) + '</td><td>' + textCell(task.id) +
+        '</td><td class="ap-check-cell">' + check(task.id,task.name) + '</td></tr>';
+    }).join("");
+    return '<section><table class="ap-tasks" aria-label="日次業務"><colgroup><col><col><col><col></colgroup>' +
+      '<thead><tr><th scope="col" class="ap-table-title" aria-label="業務">日次業務</th><th scope="col">担当者</th><th scope="col">特記事項</th><th scope="col" class="ap-completion-heading">完了</th></tr></thead><tbody>' + rows + '</tbody></table></section>';
+  }
+
+  function floorTable() {
+    const headers = [[27,"リネン"],[34,"ベッドメイク"],[41,"客室点検"]]
+      .filter(([column])=>snapshot.tasks.some(task=>task.id.startsWith("floor-")&&task.id.endsWith("-"+column)));
+    if (!headers.length) return "";
+    const rows = [13,14,15,16,17,18].map((row, index) => '<tr><th scope="row">' + (index+1) + '階</th>' +
+      headers.map(([column]) => {
+        const id = "floor-" + row + "-" + column;
+        const name = snapshot.tasks.find(task => task.id === id)?.name ?? "";
+        return '<td data-completion-item="' + id + '"' + done(id) + '><div class="ap-floor-person"><span class="ap-names">' +
+          personNames(snapshot.assignments[id]) + '</span>' + check(id,name) + '</div></td>';
+      }).join("") + '</tr>').join("");
+    return '<section><table class="ap-floor" aria-label="担当"><colgroup><col>' + '<col>'.repeat(headers.length) + '</colgroup>' +
+      '<thead><tr><th scope="col" class="ap-table-title" aria-label="階">担当</th>' +
+      headers.map(([,label])=>'<th scope="col">'+label+'</th>').join("") + '</tr></thead><tbody>' + rows + '</tbody></table></section>';
+  }
+
+  function smallTable(title, prefix, completion) {
+    const list = snapshot.tasks.filter(task => task.id.startsWith(prefix));
+    if (!list.length) return "";
+    const rows = list.map(task => '<tr data-completion-item="' + task.id + '"' + done(task.id) + '><th scope="row">' +
+      escapeHtml(task.name) + '</th><td class="ap-names">' + personNames(snapshot.assignments[task.id]) + '</td>' +
+      (completion ? '<td class="ap-check-cell">' + check(task.id,task.name) + '</td>' : "") + '</tr>').join("");
+    return '<section><table class="ap-small ' + (completion ? 'ap-clean' : '') + '" aria-label="' + title + '">' +
+      '<colgroup><col><col>' + (completion ? '<col>' : '') + '</colgroup><thead><tr><th scope="col" class="ap-table-title" aria-label="業務">' + title + '</th><th scope="col">担当者</th>' +
+      (completion ? '<th scope="col" class="ap-completion-heading">完了</th>' : "") + '</tr></thead><tbody>' + rows + '</tbody></table></section>';
+  }
+
+  function render() {
+    element.dataset.day = snapshot.date < today() ? "yesterday" : snapshot.date === today() ? "today" : "tomorrow";
+    const index = snapshot.dates.indexOf(snapshot.date);
+    const {schedule} = snapshot;
+    const history = schedule?.history;
+    const mode = schedule?.modes[snapshot.date];
+    const labels = [schedule && schedule.previous !== schedule.yesterday ? "前営業日" : "昨日","本日","明日"];
+    const label = labels[index] ?? (snapshot.date === history?.first ? "休館初日" : snapshot.date === schedule?.reopening ? "営業再開日" : "対象日");
+    const shortDate = date=>new Intl.DateTimeFormat("ja-JP",{timeZone:"Asia/Tokyo",month:"numeric",day:"numeric",weekday:"short"}).format(new Date(date+"T12:00:00+09:00"));
+    setHubDate(targetDate, snapshot.date);
+    const context = element.querySelector('.ap-date-context');
+    context.textContent = mode === 'closed' ? '休館日・業務なし' : index < 0 ? label : '';
+    context.hidden = !context.textContent;
+    element.querySelector(".ap-days").innerHTML = snapshot.dates.map((date,index) =>
+      '<button type="button" data-overview-day="' + date + '" aria-pressed="' + (date === snapshot.date) + '">' + labels[index] + '</button>').join("");
+    element.querySelector('[data-overview-action="edit"]').hidden = !writable() || mode === "closed";
+    element.querySelector('.ap-read-only').hidden = writable();
+    const status = element.querySelector("#aw-completion-count");
+    if (mode === "closed") {
+      body.innerHTML = '<p>この日の業務はありません。</p>';
+      status.textContent = "";
+      return;
+    }
+    let historyBar = "";
+    if (history && (snapshot.date === schedule.previous || snapshot.date === history.first)) {
+      const showingFirst = snapshot.date === history.first;
+      const period = history.first === history.last
+        ? "休館日 " + shortDate(history.first)
+        : "連続休館 " + shortDate(history.first) + "〜" + shortDate(history.last);
+      historyBar = '<div class="ap-closure-history"><strong>' + period +
+        '</strong><button type="button" data-overview-day="' + (showingFirst ? schedule.previous : history.first) + '">' +
+        (showingFirst ? '前営業日へ戻る ' + shortDate(schedule.previous) : '休館初日の記録を見る ' + shortDate(history.first)) + '</button></div>';
+    }
+    const notes = snapshot.handover.filter(note => note.text.trim())
+      .map(note => '<tr><td>' + textCell(note.id) + '</td></tr>').join('') ||
+      '<tr><td><div class="ap-text-field"><span class="ap-note">申し送り事項なし</span></div></td></tr>';
+    const shifts = ["早番","遅出","中抜","9時出","フロント"].map((label,index) => {
+      const names = snapshot.attendance[index] ?? [];
+      return '<div><dt>' + label + '</dt><dd>' + (names.length ?
+        names.map(name => '<span>' + escapeHtml(name) + '</span>').join(" ") : '<span class="ap-note">ーー</span>') + '</dd></div>';
+    }).join("");
+    body.innerHTML = historyBar + '<div class="ap-overview"><section class="ap-handoff"><h3 class="ap-section-title">申し送り</h3><table>' +
+      '<tbody>' + notes + '</tbody></table></section>' +
+      '<section><h3 class="ap-section-title">出勤者</h3><dl class="ap-shifts">' + shifts + '</dl></section></div>' +
+      '<div class="ap-layout">' + taskTable() + '<div class="ap-side">' + floorTable() +
+      '<div class="ap-pair">' + smallTable("清掃業務","clean-",true) + smallTable("共通業務","common-",false) + '</div></div></div>';
+    const values = snapshot.tasks.flatMap(({id}) => Object.hasOwn(snapshot.completion,id) ? [snapshot.completion[id]] : []);
+    status.textContent = "完了 " + values.filter(Boolean).length + " / " + values.length + "件";
+    if (window.lucide) window.lucide.createIcons({ attrs: { width: 16, height: 16, 'stroke-width': 1.5 } });
+  }
+
+  function openText(id, edit) {
+    const current = field(id);
+    editing = edit ? {id,previous:current.text,date:snapshot.date} : null;
+    dialog.querySelector("h3").textContent = current.label + (edit ? "を編集" : "");
+    form.hidden = !edit;
+    dialog.querySelector("[data-overview-read]").hidden = edit;
+    dialog.querySelector("[data-overview-full]").hidden = edit;
+    dialog.querySelector("[data-overview-full]").textContent = current.text;
+    dialog.querySelector("[data-overview-error]").textContent = "";
+    input.value = current.text;
+    dialog.showModal();
+    if (edit) input.focus();
+  }
+
+  element.addEventListener("click", event => {
+    const day = event.target.closest("[data-overview-day]");
+    const action = event.target.closest("[data-overview-action]")?.dataset.overviewAction;
+    const edit = event.target.closest("[data-overview-edit-text]");
+    const read = event.target.closest("[data-overview-read-text]");
+    if (saving) return;
+    if (day && day.dataset.overviewDay !== snapshot.date) hooks.onDate(day.dataset.overviewDay);
+    if (action === "edit") hooks.onEdit();
+    if (edit && writable()) openText(edit.dataset.overviewEditText,true);
+    if (read) openText(read.dataset.overviewReadText,false);
+    if (event.target.closest("[data-overview-cancel]")) dialog.close();
+  });
+  dialog.addEventListener("cancel", event => { if (saving) event.preventDefault(); });
+  dialog.addEventListener("close", () => { editing = null; hooks.onEditorClose(); });
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (saving || !editing) return;
+    const current = editing;
+    setSaving(true);
+    try {
+      const result = await hooks.saveText({...current,text:input.value});
+      if (current.id.startsWith("handover-")) snapshot.handover.find(note => note.id === current.id).text = result.text;
+      else snapshot.notes[current.id] = result.text;
+      dialog.close();
+      render();
+      element.querySelector("#aw-completion-status").textContent = "保存済";
+      element.querySelector('[data-overview-edit-text="' + current.id + '"]')?.focus({preventScroll:true});
+    } catch (error) {
+      dialog.querySelector("[data-overview-error]").textContent = error.message || "保存できませんでした。";
+    } finally {
+      setSaving(false);
+      hooks.onEditorClose();
+    }
+  });
+
+  function setSaving(value) {
+    saving = value;
+    element.querySelectorAll("input,button,textarea").forEach(control => control.disabled = value);
+  }
+
+  render();
+  return {
+    element, setSaving,
+    isEditing: () => dialog.open,
+    update(next) {snapshot = next; render();}
+  };
+};
+
+
+(()=>{
+ const root=document.getElementById('assignee-wizard');const data=JSON.parse(document.getElementById('aw-source').textContent);const removedTasks=new Set(["task-13","task-17","task-18"]);const allTasks=data.tasks.filter(task=>!removedTasks.has(task.id));let tasks=allTasks;const empty=()=>Object.fromEntries(tasks.map(t=>[t.id,{main:'ーー',sub:'ーー'}]));
+ const groups=['ミーティング前の業務','共通業務','リネン','ベッドメイク','客室点検','清掃業務'];
+ const makeUnits=()=>groups.flatMap(group=>{
+  const items=tasks.filter(task=>task.group===group);
+  if(items[0]?.id.startsWith('floor-'))return [{name:group,group:'フロア別',items}];
+  return items.map(task=>({name:task.name,group,items:[task]}));
+ });
+ let units=makeUnits();
+ const shifts=['早番','遅出','中抜','9時出','フロント'];
+ const frontIndex=shifts.length-1;
+ const rosterForShift=index=>index===frontIndex?data.front:data.people;
+ const emptyAttendance=()=>shifts.map(()=>[]);
+ let activeShift=0;
+ const unassignedValue='未割当';
+ const isUnassigned=person=>!person||['ーー','－－','--',unassignedValue].includes(person);
+ const personHTML=person=>person===unassignedValue?'<span class="aw-unassigned">未割当</span>':esc(person);
+ const availablePeople=()=>['ーー',...data.people.filter(person=>state.attendance.slice(0,frontIndex).some(list=>list.includes(person)))];
+ let target=null;
+ let state={step:0,view:'start',date:null,draft:empty(),attendance:emptyAttendance(),saved:null};
+ const esc=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ const wizardHeader=root.querySelector(':scope > .mh-wizard-header');
+ const band=mountHubDateBand(wizardHeader,'出勤者');
+ const main=root.querySelector('#aw-content');const date=band.querySelector('.mh-target-date');const status=root.querySelector('#aw-status');
+ const headerTitle=root.querySelector('#aw-header-title');
+ const pageName=band.querySelector('.mh-page-name');
+ const headerActions=root.querySelector('#aw-header-actions');
+ const returnDialog=root.querySelector('#aw-return-dialog');
+ const attendanceImpact=root.querySelector('#aw-attendance-impact');
+ const storageError=root.querySelector('[data-aw-storage-error]');
+ let monitor=false;
+ let session=true;
+ const demoDates=['2026-11-28',hubDemoToday,'2026-11-30'];
+ const today=demoDates[1];
+ const service=['佐倉','森下','白石','藤野','水原','早瀬','浅野','小森','小川'];
+ const front=['西田','高原','小野'];
+ const labels=Object.fromEntries(data.tasks.map(task=>[task.id,task.id.startsWith('floor-')?task.name.split(' ')[0]:task.name]));
+ const initialAssignments=()=>Object.fromEntries(allTasks.map(({id})=>[id,{main:'ーー',sub:'ーー'}]));
+ const records=Object.fromEntries(demoDates.map(day=>[day,{
+  revision:1, people:service, front, labels, attendance:emptyAttendance(), attendanceRegistered:false, assignments:initialAssignments(),
+  completion:Object.fromEntries(allTasks.filter(({id})=>id.startsWith('task-')||id.startsWith('clean-')||/floor-.*-(27|34)$/.test(id)).map(({id})=>[id,false])),
+  notes:{},handover:[{id:'handover-0',text:'301号室は早めのご到着予定。点検が済み次第、フロントへ連絡。'},{id:'handover-1',text:''},{id:'handover-2',text:''}]
+ }]));
+ const starter=records[today];
+ starter.attendanceRegistered=true;
+ starter.attendance=[['佐倉','森下','白石'],['藤野','水原'],['早瀬','浅野'],['小森'],['西田']];
+ starter.completion['task-14']=true;
+ for(let floor=0;floor<6;floor++) starter.assignments['floor-'+(floor+13)+'-41']={main:service[floor],sub:service[floor+1]};
+ const demoSchedule={yesterday:demoDates[0],previous:demoDates[0],today,tomorrow:demoDates[2],reopening:demoDates[2],modes:{},tasks:{}};
+ const draftByDate=new Map();
+ const failedWrites=new Set();
+ const previewStorage=typeof window.openai?.setWidgetState==='function';
+ const storedDays=new Map();
+ const pendingDays=new Set();
+ let previewWrite=Promise.resolve();
+ const draftDb=previewStorage?null:new Promise((resolve,reject)=>{
+  const open=indexedDB.open('matsudaya-service-hub-demo-v1',1);
+  open.onupgradeneeded=()=>open.result.createObjectStore('assignments',{keyPath:'date'});
+  open.onsuccess=()=>resolve(open.result);
+  open.onerror=()=>reject(open.error);
+  open.onblocked=()=>reject(new Error('下書きの保存先を開けませんでした。'));
+ });
+ function draftStorage(mode,operation){
+  return draftDb.then(db=>new Promise((resolve,reject)=>{
+   const transaction=db.transaction('assignments',mode);
+   const request=operation(transaction.objectStore('assignments'));
+   transaction.oncomplete=()=>resolve(request.result);
+   transaction.onabort=()=>reject(transaction.error);
+  }));
+ }
+ function restoreStoredDays(entries){
+  if(!Array.isArray(entries))return;
+  for(const {date,confirmed,draft} of entries){
+   if(!Object.hasOwn(records,date)||date<today||pendingDays.has(date))continue;
+   storedDays.set(date,{date,confirmed,draft});
+   Object.assign(records[date],confirmed);
+   if(draft?.revision===records[date].revision)draftByDate.set(date,draft);
+   else draftByDate.delete(date);
+  }
+ }
+ const previewDays=snapshot=>snapshot?.privateContent?.assignmentDays;
+ if(previewStorage)window.addEventListener('openai:set_globals',event=>{
+  restoreStoredDays(previewDays(event.detail?.globals?.widgetState));
+ });
+ const draftsReady=previewStorage?Promise.resolve().then(()=>restoreStoredDays(previewDays(window.openai.widgetState))):
+  new Promise(resolve=>{
+   const timeout=setTimeout(()=>resolve(false),1800);
+   draftStorage('readonly',store=>store.getAll()).then(entries=>{
+    clearTimeout(timeout);
+    resolve(entries);
+   },()=>{clearTimeout(timeout);resolve(false);});
+  }).then(entries=>{
+   deviceStorageReady=Array.isArray(entries);
+   restoreStoredDays(entries);
+  });
+ let deviceStorageReady=false;
+ function updateStorageNotice(){
+  const failed=currentEntry==='assign'&&
+    (state.date?failedWrites.has(state.date):failedWrites.size>0);
+  storageError.hidden=!failed;
+  storageError.textContent=failed?'端末に保存できませんでした。入力はこのページを開いている間は保持されます。':'';
+ }
+ function persistDate(date){
+  const {revision,attendance,attendanceRegistered,assignments}=records[date];
+  const entry=structuredClone({date,confirmed:{revision,attendance,attendanceRegistered,assignments},draft:draftByDate.get(date)??null});
+  pendingDays.add(date);
+  let write;
+  if(previewStorage){
+   storedDays.set(date,entry);
+   const snapshot={privateContent:{assignmentDays:[...storedDays.values()]}};
+   write=previewWrite.catch(()=>{}).then(()=>window.openai.setWidgetState(snapshot));
+   previewWrite=write;
+  }else{
+   write=deviceStorageReady?draftStorage('readwrite',store=>store.put(entry)):Promise.reject(new Error('端末保存が利用できません。'));
+  }
+  void write.then(()=>{
+   failedWrites.delete(date);
+   updateStorageNotice();
+  },()=>{
+   failedWrites.add(date);
+   updateStorageNotice();
+  });
+ }
+ function checkpointAssignment(){
+  draftByDate.set(state.date,structuredClone({revision,step:state.step,view:state.view,directReview:state.directReview,assignments:state.draft}));
+  persistDate(state.date);
+ }
+ function affectedAssignments(before,after,assignments){
+  const nextPeople=new Set(after.slice(0,frontIndex).flat());
+  const removed=new Set(before.slice(0,frontIndex).flat().filter(person=>!nextPeople.has(person)));
+  return Object.entries(assignments).flatMap(([id,value])=>['main','sub']
+    .filter(role=>removed.has(value[role])).map(role=>({id,role,person:value[role]})));
+ }
+ async function request(action,payload){
+  if(action==='schedule')return structuredClone(demoSchedule);
+  await draftsReady;
+  const record=records[payload.date];
+  if(!record)throw new Error('この日付のデモデータがありません。');
+  if(action==='load')return structuredClone(record);
+  if(payload.date<today)throw new Error('この日は閲覧専用です。');
+  if(action==='save'||action==='save-attendance'){
+   if(record.revision!==payload.revision)throw new Error('担当データを読み直してください。');
+   if(action==='save-attendance'){
+    const attendance=structuredClone(payload.attendance);
+    const assignments=structuredClone(record.assignments);
+    for(const {id,role} of affectedAssignments(record.attendance,attendance,assignments)) assignments[id][role]=unassignedValue;
+    const checkpoint=draftByDate.get(payload.date);
+    if(checkpoint){
+     const draftAssignments=structuredClone(checkpoint.assignments);
+     for(const {id,role} of affectedAssignments(record.attendance,attendance,draftAssignments)) draftAssignments[id][role]=unassignedValue;
+     draftByDate.set(payload.date,{...checkpoint,revision:record.revision+1,assignments:draftAssignments});
+    }
+    Object.assign(record,{attendance,assignments,attendanceRegistered:true});
+   }else{
+    record.assignments=structuredClone(payload.assignments);
+    draftByDate.delete(payload.date);
+   }
+   record.revision++;
+   persistDate(payload.date);
+   return {revision:record.revision,assignments:structuredClone(record.assignments)};
+  }
+  if(action==='completion'){
+   record.completion[payload.id]=Boolean(payload.checked);
+   return {checked:record.completion[payload.id]};
+  }
+  if(action==='text'){
+   const note=record.handover.find(item=>item.id===payload.id);
+   const previous=note?note.text:(record.notes[payload.id]??'');
+   if(previous!==payload.previous)throw new Error('本文を読み直してください。');
+   if(note)note.text=payload.text;
+   else record.notes[payload.id]=payload.text;
+   return {text:payload.text};
+  }
+  throw new Error('デモに対応する操作がありません。');
+ }
+ function renderSignIn(){main.textContent='デモデータを読み込めませんでした。';}
+ let busy=false;
+ let revision=null;
+ let savedInput='';
+ let completionWrites=0;
+ let completionVersion=0;
+ let refreshingList=false;
+ let overviewUI=null;
+ const progressInterval=15000;
+ let progressTimer;
+ let nextProgressAt=0;
+ let discardAction;
+ const inputSnapshot=()=>JSON.stringify([state.attendance,state.draft]);
+ function hasUncheckpointedInput(){
+  const checkpoint=currentEntry==='assign'&&draftByDate.get(state.date);
+  return checkpoint?.revision===revision
+   ? JSON.stringify(state.draft)!==JSON.stringify(checkpoint.assignments)
+   : inputSnapshot()!==savedInput;
+ }
+ const homeButton='<button type="button" data-action="home">トップへ戻る</button>';
+ function confirmDiscard(text, action){
+  discardAction=action;
+  returnDialog.querySelector('p').textContent=text;
+  returnDialog.showModal();
+ }
+ function returnHome(savedPickerDate){
+  state={step:0,view:'start',date:null,draft:empty(),attendance:emptyAttendance(),saved:null,savedPickerDate};
+  savedInput='';
+  revision=null;
+  target=null;
+  activeShift=0;
+  scheduleProgressRead();
+  render();
+  main.querySelector('[data-start]')?.focus();
+ }
+ function showError(error){
+  busy=false;
+  if(!session){
+    root.dataset.layout='';
+    renderSignIn();
+  }
+  else render();
+  const alert=document.createElement('p');
+  alert.className='aw-error';
+  alert.setAttribute('role','alert');
+  alert.textContent=error?.message||'通信に失敗しました。再度お試しください。';
+  (main.querySelector('.aw-edit-body')??main).prepend(alert);
+ }
+ async function connect(date,intent='assign'){
+  clearTimeout(progressTimer);
+  busy=true;
+  render();
+  try {
+    if(businessSchedule?.today!==availableDates()[0])await loadBusinessSchedule();
+  } catch(error) {showError(error);return;}
+  root.dataset.day=date>availableDates()[0]?'tomorrow':'today';
+  const allowed = businessSchedule.tasks[date];
+  tasks = allTasks.filter(task=>!allowed || allowed.includes(task.id));
+  const scope=intent==='view'?'progress':monitor?undefined:'edit';
+  return request('load',{date,scope}).then(result=>{
+    if(intent!=='view'){
+      data.people=result.people;
+      data.front=result.front;
+    }
+    tasks.forEach(task=>{
+      const label=result.labels[task.id];
+      task.name=task.id.startsWith('floor-')?label+' '+task.group:label;
+    });
+    units=makeUnits();
+    revision=result.revision;
+    const view=intent==='view'?'view':intent==='attendance'?'attendance':!result.attendanceRegistered?'attendance-required':intent==='edit'?'review':'wizard';
+    state={date,step:0,view,directReview:intent==='edit',attendance:intent==='view'?result.attendance:uniqueAttendance(result.attendance),attendanceAtLoad:structuredClone(result.attendance),attendanceRegistered:result.attendanceRegistered,draft:result.assignments,labels:result.labels,completion:Object.fromEntries(Object.entries(result.completion??{}).filter(([id])=>tasks.some(task=>task.id===id))),notes:result.notes??{},handover:result.handover??[]};
+    target=null;
+    activeShift=0;
+    if(intent==='view'){
+      state.saved={date,assignments:structuredClone(state.draft)};
+      nextProgressAt=Date.now()+progressInterval;
+    }
+    savedInput=inputSnapshot();
+    const checkpoint=result.attendanceRegistered&&(intent==='assign'||intent==='edit')?draftByDate.get(date):null;
+    if(checkpoint?.revision===revision&&checkpoint.step<units.length){
+      Object.assign(state,{step:checkpoint.step,view:checkpoint.view,directReview:checkpoint.directReview,draft:structuredClone(checkpoint.assignments)});
+    }
+    busy=false;
+    render();
+    scheduleProgressRead();
+    return true;
+  }).catch(error=>{showError(error);scheduleProgressRead();});
+ }
+ function save(){
+  if(busy)return;
+  const assignments=structuredClone(state.draft);
+  tasks.forEach(task=>keepPrimaryOnly(assignments[task.id]));
+  for(const id of removedTasks)delete assignments[id];
+  const payload={date:state.date,revision,assignments};
+  busy=true;
+  render();
+  request('save',payload).then(()=>{
+    busy=false;
+    returnHome(payload.date);
+  }).catch(showError);
+ }
+ function openEntry(name, intent, date=state.date){
+  root.dispatchEvent(new CustomEvent('assignment-entry',{bubbles:true,detail:{name,date,intent}}));
+ }
+ function saveAttendance(){
+  const payload={date:state.date,revision,attendance:state.attendance};
+  busy=true;
+  render();
+  request('save-attendance',payload).then(()=>{
+    busy=false;
+    returnHome(payload.date);
+  }).catch(showError);
+ }
+ function table(list,editable,assignments=state.saved?.assignments,floors=false,heading=floors?'階':'業務',completion=null){
+  return `<table${completion?' class="aw-with-completion"':''}><thead><tr><th scope="col">${esc(heading)}</th><th scope="col">主担当</th><th scope="col">副担当</th>${completion?'<th scope="col">完了</th>':''}</tr></thead><tbody>${list.map(t=>{const v=(editable?state.draft:assignments)[t.id];return `<tr${completion?.[t.id]?' class="aw-completion-done"':''}><th scope="row">${esc(floors?t.name.split(' ')[0]:t.name)}</th>${['main','sub'].map(role=>{
+   const person=role==='main'&&isUnassigned(v[role])?unassignedValue:v[role];
+   return `<td>${editable?`<button type="button" data-review-task="${t.id}" data-review-role="${role}" aria-label="${esc(t.name)}の${roleName(role)} ${esc(person)}">${personHTML(person)}</button>`:personHTML(person)}</td>`;
+  }).join('')}${completion?completionCell(t,completion):''}</tr>`;}).join('')}</tbody></table>`;
+ }
+ function completionCell(task,values){
+  if(!Object.hasOwn(values,task.id))return '<td class="aw-completion">—</td>';
+  return `<td class="aw-completion"><label><input type="checkbox" data-completion="${task.id}" aria-label="${esc(task.name)}の完了"${values[task.id]?' checked':''}></label></td>`;
+ }
+ function completionCount(){
+  const values=Object.values(state.completion);
+  return `完了 ${values.filter(Boolean).length} / ${values.length}件`;
+ }
+ async function changeCompletion(box){
+  const current=state;
+  const id=box.dataset.completion;
+  const note=main.querySelector('#aw-completion-status');
+  const previous=current.completion[id];
+  box.disabled=true;
+  completionWrites++;
+  overviewUI?.setSaving(true);
+  completionVersion++;
+  note.textContent='保存中…';
+  try {
+    const result=await request('completion',{date:current.date,id,checked:box.checked});
+    current.completion[id]=result.checked;
+    if(current!==state||!box.isConnected)return;
+    box.checked=result.checked;
+    (box.closest('[data-completion-item]')??box.closest('tr')).classList.toggle('aw-completion-done',result.checked);
+    main.querySelector('#aw-completion-count').textContent=completionCount();
+    note.textContent='保存済';
+  }catch(error){
+    if(current!==state||!box.isConnected)return;
+    box.checked=previous;
+    note.textContent=error.message||'保存できませんでした。';
+  }finally{
+    completionWrites--;
+    box.disabled=false;
+    if(!completionWrites)overviewUI?.setSaving(false);
+    scheduleProgressRead();
+  }
+ }
+ function canRefreshProgress(){
+  return session&&state.view==='view'&&!busy&&!refreshingList&&!completionWrites&&!overviewUI?.isEditing()&&!document.hidden;
+ }
+ function scheduleProgressRead(){
+  clearTimeout(progressTimer);
+  if(canRefreshProgress())progressTimer=setTimeout(refreshAssignmentList,Math.max(0,nextProgressAt-Date.now()));
+ }
+ async function refreshAssignmentList(){
+  if(!canRefreshProgress())return;
+  if(Date.now()<nextProgressAt){scheduleProgressRead();return;}
+  nextProgressAt=Date.now()+progressInterval;
+  const current=state;
+  const version=completionVersion;
+  refreshingList=true;
+  try {
+    const result=await request('load',{date:current.date,scope:'progress'});
+    if(current!==state||state.view!=='view'||busy||completionWrites||overviewUI?.isEditing()||version!==completionVersion)return;
+    const completion=Object.fromEntries(Object.entries(result.completion??{}).filter(([id])=>tasks.some(task=>task.id===id)));
+    if(JSON.stringify([result.labels,result.assignments,completion,result.attendance,result.notes,result.handover])===
+       JSON.stringify([current.labels,current.draft,current.completion,current.attendance,current.notes,current.handover]))return;
+    const scrollTop=main.querySelector('.aw-edit-body').scrollTop;
+    const focused=document.activeElement;
+    const focusKey=focused?.dataset.completion;
+    const focusAction=focused?.dataset.action;
+    tasks.forEach(task=>{
+      const label=result.labels[task.id];
+      task.name=task.id.startsWith('floor-')?label+' '+task.group:label;
+    });
+    units=makeUnits();
+    current.labels=result.labels;
+    current.attendance=result.attendance;
+    current.notes=result.notes;
+    current.handover=result.handover;
+    current.draft=result.assignments;
+    current.saved={date:current.date,assignments:structuredClone(result.assignments)};
+    current.completion=completion;
+    savedInput=inputSnapshot();
+    render();
+    main.querySelector('.aw-edit-body').scrollTop=scrollTop;
+    const replacement=focusKey?root.querySelector(`[data-completion="${focusKey}"]`)
+      :focusAction?headerActions.querySelector(`[data-action="${focusAction}"]`):null;
+    replacement?.focus({preventScroll:true});
+  }catch(error){
+    if(current===state&&state.view==='view'&&version===completionVersion){
+      const note=main.querySelector('#aw-completion-status');
+      if(note)note.textContent=error.message||'最新の一覧を取得できませんでした。';
+    }
+  }finally{
+    refreshingList=false;
+    scheduleProgressRead();
+  }
+ }
+ function keepPrimaryOnly(assignment){
+  if(assignment.main===assignment.sub&&assignment.main!==unassignedValue)assignment.sub='ーー';
+ }
+ function assignPerson(task,role,person){
+  const assignment=state.draft[task];
+  assignment[role]=person;
+  keepPrimaryOnly(assignment);
+ }
+ const roleName=role=>role==='main'?'主担当':'副担当';
+ function personList(task,role,label){
+  return `<section class="aw-person-panel" data-role="${role}" aria-label="${esc(label)}"><h4 aria-live="polite">${esc(label)}${state.draft[task.id][role]===unassignedValue?`　${personHTML(unassignedValue)}`:''}</h4><div class="aw-names">${availablePeople().map(person=>{
+    const selected=state.draft[task.id][role]===person;
+    return `<button type="button" data-person="${esc(person)}" data-task="${task.id}" data-role="${role}" aria-pressed="${selected}">${esc(person)}</button>`;
+  }).join('')}</div></section>`;
+ }
+ function assignmentControls(unit){
+  if(unit.items.length===1){
+    const [task]=unit.items;
+    return ['main','sub'].map(role=>personList(task,role,roleName(role))).join('');
+  }
+  if(!unit.items.some(task=>task.id===target?.id))target={id:unit.items[0].id,role:'main'};
+  const active=unit.items.find(task=>task.id===target.id);
+  const floor=task=>task.name.split(' ')[0];
+  const rows=unit.items.map(task=>`<tr data-active="${task.id===target.id}"><th scope="row">${floor(task)}</th>${['main','sub'].map(role=>{
+    const selected=task.id===target.id&&role===target.role;
+    return `<td><button type="button" data-slot="${task.id}" data-role="${role}" aria-label="${floor(task)}の${roleName(role)} ${esc(state.draft[task.id][role])}" aria-pressed="${selected}">${personHTML(state.draft[task.id][role])}</button></td>`;
+  }).join('')}</tr>`).join('');
+  return `<table class="aw-floor-table" data-role="${target.role}"><thead><tr><th>階</th><th data-role="main">主担当</th><th data-role="sub">副担当</th></tr></thead><tbody>${rows}</tbody></table>${personList(active,target.role,floor(active)+'の'+roleName(target.role)+'を選択中')}`;
+ }
+ function stepMarkers(){
+  return `<span class="aw-progress" aria-hidden="true">${units.map((_,index)=>{
+    const position=index===state.step?'current':index<state.step?'past':'ahead';
+    return `<span class="aw-dot" data-position="${position}"></span>`;
+  }).join('')}</span>`;
+ }
+ function overviewDates(){
+  const now=Date.now();
+  return [-86400000,0,86400000].map(offset=>tokyoDate.format(now+offset).replaceAll('/','-'));
+ }
+ function renderOverview(){
+  const schedule=businessSchedule;
+  const dates=schedule?[schedule.previous,schedule.today,schedule.tomorrow]:overviewDates();
+  const snapshot={date:state.date,dates,schedule,tasks,assignments:state.draft,completion:state.completion,attendance:state.attendance,notes:state.notes,handover:state.handover};
+  if(overviewUI&&main.contains(overviewUI.element)){overviewUI.update(snapshot);return;}
+  overviewUI=window.mountAssignmentOverview(main,snapshot,{
+    onDate:day=>{if(!completionWrites)connect(day,'view');},
+    onEdit:()=>{if(!completionWrites)openEntry('assign','edit');},
+    onEditorClose:scheduleProgressRead,
+    saveText:async payload=>{
+      const current=state;
+      completionVersion++;
+      const result=await request('text',payload);
+      if(payload.id.startsWith('handover-'))current.handover.find(note=>note.id===payload.id).text=result.text;
+      else current.notes[payload.id]=result.text;
+      return result;
+    }
+  });
+ }
+ function renderBoard(){
+  const assignments=state.saved?.assignments ?? state.draft;
+  const ordinary=tasks.filter(t=>!t.id.startsWith('floor-'));
+  const section=(group,list,floors=false)=>`<section><h4>${esc(group)}</h4>${table(list,false,assignments,floors)}</section>`;
+  main.innerHTML=`<h3 class="aw-board-title">担当一覧</h3>
+    <div class="aw-board-layout"><div class="aw-board-groups">${[...new Set(ordinary.map(t=>t.group))].map(g=>section(g,ordinary.filter(t=>t.group===g))).join('')}</div>
+    <h4 class="aw-floor-title">フロア別の準備担当</h4>
+    <div class="aw-board-floors">${units.filter(u=>u.items.length>1).map(u=>section(u.name,u.items,true)).join('')}</div></div>`;
+ }
+ const tokyoDate=new Intl.DateTimeFormat('ja-JP',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'});
+ function availableDates(){return demoDates.slice(1);}
+ let businessSchedule=null;
+ let scheduleRequest=null;
+ function loadBusinessSchedule(){
+  if(!scheduleRequest) scheduleRequest=request('schedule',{}).then(schedule=>{businessSchedule=schedule;})
+    .finally(()=>{scheduleRequest=null;});
+  return scheduleRequest;
+ }
+ function renderStart(){
+  if(businessSchedule?.today!==availableDates()[0]){
+    if(scheduleRequest)return;
+    main.innerHTML='<p role="status">営業日を確認しています…</p>';
+    loadBusinessSchedule().then(()=>{if(state.view==='start')render();}).catch(error=>{
+      if(!session){renderSignIn();return;}
+      main.innerHTML='<p class="aw-schedule-message" role="alert"></p><button type="button">再試行</button>';
+      main.firstElementChild.textContent=error.message;
+      main.lastElementChild.addEventListener('click',renderStart);
+    });
+    return;
+  }
+  const schedule=businessSchedule;
+  const plannedReopening=schedule.reopening>schedule.tomorrow;
+  const days=[
+    {label:'本日',day:'today',date:schedule.today},
+    {label:'明日',day:'tomorrow',date:schedule.tomorrow}
+  ];
+  const assign=[days[0],plannedReopening?{label:'営業再開日',day:'tomorrow',date:schedule.reopening}:days[1]];
+  const section=(intent,title,options)=>`<section data-aw-entry="${intent}" aria-label="${title}の日付選択"><div class="aw-start-options">${options.map(({label,day,date})=>{
+    const mode=schedule.modes[date];
+    const note=mode==='closed'?'休館日・業務なし':mode==='checkout'?(intent==='assign'?'休館日・朝の業務あり':'朝の業務あり'):mode==='reopen'&&label!=='営業再開日'?'営業再開':'';
+    const display=new Intl.DateTimeFormat('ja-JP',{timeZone:'Asia/Tokyo',month:'numeric',day:'numeric',weekday:'short'}).format(new Date(date+'T12:00:00+09:00'));
+    return `<button type="button" data-start="${date}" data-start-day="${day}" data-intent="${intent}" aria-label="${title}、${label} ${date.replaceAll('-','/')}" ${intent!=='view'&&mode==='closed'?'disabled':''}><strong>${label}</strong><span>${display}</span>${note?`<small>${note}</small>`:''}</button>`;
+  }).join('')}</div></section>`;
+  const entry=currentEntry==='attendance'?section('attendance','出勤者',days):section('assign','担当割り',assign);
+  const saved=state.savedPickerDate;
+  const isAttendance=currentEntry==='attendance';
+  const message=saved?`<div class="aw-actions aw-picker-result"><span class="aw-attendance-status" role="status">${saved===schedule.today?'本日':'明日'}の${isAttendance?'出勤者':'担当割り'}を保存しました</span>
+    <button type="button" data-action="${isAttendance?'assign-entry':'saved-progress-entry'}">${isAttendance?'担当割りへ':'担当・進捗へ'}</button></div>`:'';
+  main.innerHTML=`<div class="aw-home" ${plannedReopening?'data-reopening':''}>${entry}</div>${message}`;
+  if(!isAttendance){
+   const buttons=main.querySelectorAll('[data-aw-entry="assign"] [data-start]');
+   void draftsReady.then(()=>{
+    for(const button of buttons){
+     if(!button.isConnected||!draftByDate.has(button.dataset.start))continue;
+     const label=document.createElement('small');
+     label.textContent='入力途中';
+     button.append(label);
+     button.setAttribute('aria-label',button.getAttribute('aria-label')+'、入力途中');
+    }
+   });
+  }
+ }
+ function otherServiceShift(person){
+  if(activeShift===frontIndex)return -1;
+  return state.attendance.findIndex((list,index)=>index<frontIndex&&index!==activeShift&&list.includes(person));
+ }
+ function renderAttendance(){
+  const label=shifts[activeShift];
+  const selected=state.attendance[activeShift];
+  const roster=rosterForShift(activeShift);
+  main.innerHTML=`<div class="aw-edit-body">
+    <div class="aw-attendance">
+      <div class="aw-shifts" aria-label="勤務区分">${shifts.map((name,index)=>`
+        <button type="button" data-shift="${index}" aria-pressed="${activeShift===index}"><strong>${name}</strong><span>${state.attendance[index].length}/${rosterForShift(index).length} 名</span></button>
+      `).join('')}</div>
+      <section class="aw-person-panel"><h4>${label}の出勤者</h4><div class="aw-names">${roster.map((person,index)=>{
+        const checked=selected.includes(person);
+        const other=otherServiceShift(person);
+        const disabled=other>=0;
+        const detail=disabled?`<small>${shifts[other]}</small>`:'';
+        return `<button type="button" data-attendee="${index}" aria-pressed="${checked}" ${disabled?'disabled':''}>${esc(person)}${detail}</button>`;
+      }).join('')}</div></section>
+    </div></div>
+    <div class="aw-attendance-footer">
+      <button type="button" data-action="assign-entry" ${!state.attendanceRegistered||inputSnapshot()!==savedInput?'disabled':''}>担当割りへ</button>
+      <button type="button" class="aw-primary" data-action="save-attendance">出勤者を保存</button></div>`;
+ }
+ function render(){
+  const board=monitor;
+  root.dataset.mode=board?'board':'input';
+  root.toggleAttribute('data-date-picker',!board&&state.view==='start'&&(currentEntry==='attendance'||currentEntry==='assign'));
+  root.dataset.layout=!board&&state.date?'tablet':'';
+  headerTitle.textContent='';
+  headerActions.textContent='';
+  status.hidden=!board;
+  updateStorageNotice();
+  pageName.textContent=board?'担当一覧':currentEntry==='attendance'?'出勤者':'担当割り';
+  setHubDate(date,(board?state.saved?.date:null)??state.date??today);
+  wizardHeader.hidden=false;
+  if(busy){main.innerHTML='<p role="status">処理中です…</p>';return;}
+  if(board){
+
+
+    status.textContent='閲覧専用';
+    renderBoard();
+    return;
+  }
+  if(state.view==='start'){renderStart();return;}
+  if(state.view==='view'){
+    root.dataset.mode='overview';
+    root.dataset.layout='';
+    wizardHeader.hidden=true;
+    renderOverview();
+    return;
+  }
+  if(state.view==='attendance-required'){
+    headerActions.innerHTML=homeButton;
+    main.innerHTML='<div class="aw-attendance-required"><p>この日の出勤者を登録してください。</p><button type="button" class="aw-primary" data-action="attendance-entry">出勤者の登録へ</button></div>';
+    return;
+  }
+  if(state.view==='attendance'){
+    headerActions.innerHTML=homeButton;
+    renderAttendance();
+    return;
+  }
+  const draftButton=draftByDate.has(state.date)?'<button type="button" data-action="discard-draft">下書きを破棄</button>':'';
+  if(state.view==='wizard'){
+    const unit=units[state.step];
+    headerTitle.innerHTML=`<h3>${esc(unit.name)}</h3><span class="aw-step" aria-live="polite">${esc(unit.group)} <strong class="aw-step-count">${state.step+1} / ${units.length}</strong></span>`;
+    headerActions.innerHTML=homeButton+draftButton+'<button type="button" data-action="review">一覧で確認・修正</button>';
+    main.innerHTML=`<div class="aw-edit-body"><div class="aw-floor-grid">${assignmentControls(unit)}</div></div><div class="aw-footer"><button type="button" data-action="back">前へ</button>${stepMarkers()}<button type="button" class="aw-primary" data-action="next">${state.step===units.length-1?'決定して一覧へ':'決定して次へ'}</button></div>`;
+    return;
+  }
+  const saved=state.view==='saved';
+  const readOnly=saved||state.view==='view';
+  const assignments=readOnly?state.saved.assignments:state.draft;
+  const unassigned=tasks.filter(task=>isUnassigned(assignments[task.id].main)).length;
+  headerTitle.innerHTML=`<h3>${saved?'確定後の担当表':'担当一覧'}</h3><span class="aw-step">${readOnly?'保存済みの担当':'確認・修正'}</span>`;
+  headerActions.innerHTML=homeButton+draftButton+(readOnly?'<button type="button" data-action="edit">一覧を修正</button>':state.directReview?'':'<button type="button" data-action="resume">担当選択に戻る</button>');
+  const reviewSection=group=>{
+    const list=tasks.filter(task=>task.group===group);
+    const floors=list[0]?.id.startsWith('floor-');
+    return `<section class="aw-section" aria-label="${esc(group)}">${table(list,!readOnly,assignments,floors,group,state.view==='view'?state.completion:null)}</section>`;
+  };
+  const summary=state.view==='view'?`<strong id="aw-completion-count" aria-live="polite">${completionCount()}</strong>　<span id="aw-completion-status" role="status"></span>`:`${tasks.length}業務　／　主担当未割当 ${unassigned}件`;
+  main.innerHTML=`<div class="aw-edit-body">${saved?'<div class="aw-saved"><strong>スプレッドシートに保存しました</strong></div>':''}<p>${summary}</p><div class="aw-review">${[[groups[0],groups[5],groups[1]],groups.slice(2,5)].map(gs=>`<div>${gs.map(reviewSection).join('')}</div>`).join('')}</div></div><div class="aw-attendance-footer">${readOnly?'':'<button type="button" class="aw-primary" data-action="save">担当を確定</button>'}</div>`;
+ }
+ root.addEventListener('click',e=>{
+  const start=e.target.closest('[data-start]');
+  if(start&&state.view==='start'&&!busy){
+    const chosen=start.dataset.start;
+    const intent=start.dataset.intent;
+    if(businessSchedule?.today!==availableDates()[0]){renderStart();return;}
+    connect(chosen,intent);
+    return;
+  }
+  const shift=e.target.closest('[data-shift]');
+  if(shift&&state.view==='attendance'){
+    activeShift=Number(shift.dataset.shift);
+    render();
+    root.querySelector('[data-shift][aria-pressed=true]')?.focus();
+    return;
+  }
+  const attendee=e.target.closest('[data-attendee]');
+  if(attendee&&state.view==='attendance'){
+    const index=Number(attendee.dataset.attendee);
+    const person=rosterForShift(activeShift)[index];
+    const list=state.attendance[activeShift];
+    if(list.includes(person))state.attendance[activeShift]=list.filter(name=>name!==person);
+    else if(otherServiceShift(person)<0)list.push(person);
+    render();
+    root.querySelector(`[data-attendee="${index}"]`)?.focus();
+    return;
+  }
+  const review=e.target.closest('[data-review-task]');
+  if(review){
+   const task=tasks.find(item=>item.id===review.dataset.reviewTask);
+   const role=review.dataset.reviewRole;
+   const selector='[data-review-task="'+task.id+'"][data-review-role="'+role+'"]';
+   const picker=root.querySelector('#aw-demo-names');
+   picker.querySelector('h3').textContent=task.name+'の'+roleName(role);
+   picker.querySelector('[data-review-options]').innerHTML=personList(task,role,roleName(role));
+   picker.querySelectorAll('[data-person]').forEach(button=>{
+    button.addEventListener('click',event=>{
+     event.stopPropagation();
+     assignPerson(task.id,role,button.dataset.person);
+     picker.close();
+     checkpointAssignment();
+     render();
+     main.querySelector(selector)?.focus({preventScroll:true});
+    });
+   });
+   picker.showModal();
+   return;
+  }
+  if(e.target.closest('[data-review-close]')){root.querySelector('#aw-demo-names').close();return;}
+  const slot=e.target.closest('[data-slot]');
+  if(slot){
+    const {slot:id,role}=slot.dataset;
+    target={id,role};
+    render();
+    root.querySelector(`[data-slot="${id}"][data-role="${role}"]`)?.focus();
+    return;
+  }
+  const choice=e.target.closest('[data-person]');
+  if(choice){
+    const {task,role,person}=choice.dataset;
+    assignPerson(task,role,person);
+    render();
+    root.querySelector(`[data-task="${task}"][data-role="${role}"][aria-pressed=true]`)?.focus();
+    return;
+  }
+  const a=e.target.closest('[data-action]')?.dataset.action;
+  if(!a||busy)return;
+  if(a==='home'){
+    if(!hasUncheckpointedInput())returnHome();
+    else confirmDiscard('未保存の変更を破棄してトップへ戻りますか？',returnHome);
+    return;
+  }
+  if(a==='discard-draft'){
+    const date=state.date;
+    confirmDiscard('この日の下書きを破棄して、日付選択へ戻りますか？',()=>{
+      draftByDate.delete(date);
+      persistDate(date);
+      returnHome();
+    });
+    return;
+  }
+  if(a==='cancel-home'||a==='discard-home'){
+    const action=discardAction;
+    discardAction=undefined;
+    returnDialog.close();
+    if(a==='discard-home')action?.();
+    return;
+  }
+  if(a==='edit'&&state.view==='view'){
+    if(!completionWrites)openEntry('assign','edit');
+    return;
+  }
+  if(a==='assign-entry'||a==='attendance-entry'){
+    openEntry(a==='assign-entry'?'assign':'attendance',undefined,state.date??state.savedPickerDate);
+    return;
+  }
+  if(a==='saved-progress-entry'&&state.savedPickerDate){
+    openEntry('progress',undefined,state.savedPickerDate);
+    return;
+  }
+  if(a==='save-attendance'&&state.view==='attendance'){
+    const affected=affectedAssignments(state.attendanceAtLoad,state.attendance,state.draft);
+    if(!affected.length){saveAttendance();return;}
+    attendanceImpact.querySelector('[data-attendance-impact]').innerHTML=affected.map(({id,role,person})=>{
+      const task=allTasks.find(item=>item.id===id);
+      return `<li>${esc(task?.name??id)}・${roleName(role)}　${esc(person)}</li>`;
+    }).join('');
+    attendanceImpact.showModal();
+    return;
+  }
+  if(a==='cancel-attendance'||a==='confirm-attendance'){
+    attendanceImpact.close();
+    if(a==='confirm-attendance')saveAttendance();
+    return;
+  }
+  if(a==='back'){
+    if(state.step>0)state.step--;
+    else {
+      if(!hasUncheckpointedInput())returnHome();
+      else confirmDiscard('入力中の担当割りを破棄して日付選択へ戻りますか？',returnHome);
+      return;
+    }
+  }
+  if(a==='next'||a==='review'){
+    if(a==='next'&&state.step<units.length-1)state.step++;
+    else state.view='review';
+    checkpointAssignment();
+    render();
+    return;
+  }
+  if(a==='edit')state.view='review';
+  if(a==='resume')state.view='wizard';
+  if(a==='save'){save();return;}
+  render();
+ });
+ root.addEventListener('change',e=>{
+  if(e.target.matches('[data-completion]')&&state.view==='view'){
+    changeCompletion(e.target);
+    return;
+  }
+  if(!e.target.matches('[data-edit]'))return;
+  const {id,edit:role}=e.target.dataset;
+  const scrollTop=main.querySelector('.aw-edit-body').scrollTop;
+  assignPerson(id,role,e.target.value);
+  render();
+  main.querySelector('.aw-edit-body').scrollTop=scrollTop;
+  root.querySelector(`[data-id="${id}"][data-edit="${role}"]`)?.focus({preventScroll:true});
+ });
+ function uniqueAttendance(attendance=emptyAttendance()){
+  const assigned=new Set();
+  return attendance.map((list,index)=>index===frontIndex?list:list.filter(person=>{
+    if(assigned.has(person))return false;
+    assigned.add(person);
+    return true;
+  }));
+ }
+ let currentEntry='';
+ const entryView=new Map();
+ function rememberView(){
+  if(currentEntry)entryView.set(currentEntry,{state,target,activeShift,revision,savedInput,tasks,units});
+ }
+ root.demoWorkflow={
+  draftsReady,
+  open(intent,shortcut,requestedDate,requestedIntent){
+   if(busy)return;
+   if(intent==='view'){
+    if(currentEntry!=='view'){rememberView();currentEntry='view';}
+    connect(requestedDate||today,'view');
+    return;
+   }
+   const selectDate=!shortcut&&!requestedDate;
+   if(intent!==currentEntry){
+    rememberView();
+    currentEntry=intent;
+    const previous=entryView.get(intent);
+    if(previous&&!requestedDate&&(!previous.state.date||previous.revision===records[previous.state.date]?.revision)){
+     ({state,target,activeShift,revision,savedInput,tasks,units}=previous);
+     root.dataset.day=state.date>today?'tomorrow':'today';
+     render();
+    }else returnHome();
+   }
+   if(selectDate){
+    const editing=intent==='attendance'?state.view==='attendance':['wizard','review'].includes(state.view);
+    if(editing&&hasUncheckpointedInput()){
+     const subject=intent==='attendance'?'出勤者':'担当割り';
+     confirmDiscard('未保存の'+subject+'の変更を破棄して、日付選択に戻りますか？',returnHome);
+    }else if(state.view!=='start')returnHome();
+    return;
+   }
+   if(requestedDate){connect(requestedDate,requestedIntent||intent);return;}
+   if(!shortcut)return;
+   const editing=['attendance','wizard','review'].includes(state.view);
+   if(shortcut==='attendance'&&state.date===today&&editing){
+    state.view='attendance';
+    render();
+    return;
+   }
+   const proceed=()=>connect(today,'attendance');
+   if(editing&&inputSnapshot()!==savedInput){
+    confirmDiscard('入力中の変更を破棄して、今日の入力画面を開きますか？',proceed);
+   }else proceed();
+  },
+  saveHomeHandover(id,text,previous){
+   return request('text',{date:today,id,text,previous});
+  },
+  homeData(){
+   const {attendance,handover,completion,labels}=records[today];
+   const allowed=demoSchedule.tasks[today];
+   const tracked=allTasks.filter(({id})=>Object.hasOwn(completion,id)&&(!allowed||allowed.includes(id)));
+   const remaining=tracked.filter(({id})=>!completion[id]).map(({id,group,name})=>{
+    const label=labels[id];
+    return !label?name:id.startsWith('floor-')?label+' '+group:label;
+   });
+   return {
+    attendance:shifts.map((label,index)=>[label,attendance[index].join('、')]),
+    handover:handover.map(({id,text})=>({id,text})),
+    completion:{done:tracked.length-remaining.length,total:tracked.length,remaining}
+   };
+  }
+ };
+})();
+
+function createRoomInspection(root, openInspection) {
+  const run = (method, edit) => pagesConnection.call(method === 'loadServiceHubTrial' ? 'load' : 'save', edit);
+  const safe = value => String(value ?? '').replace(/[&<>"']/g, char =>
+    ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'})[char]);
+  let ready = false;
+  let busy = false;
+  let version;
+  let date;
+
+  const mapLayout = [
+    [601, 602, 603, null, 605, null, null],
+    [501, 502, 503, null, 505, null, null],
+    [401, 402, 403, 404, 405, 406, null],
+    [301, 302, 303, 304, 305, 306, 307],
+    [201, 202, 203, null, 205, 207, 208],
+    [101, 102, 103, null, 105, 107, 108]
+  ];
+  const floorRooms = mapLayout.slice().reverse().map(group => group.filter(Boolean).map(value => {
+    const number = String(value);
+    return { number, status: '未使用' };
+  }));
+  const stateLabels = { final: '最終完了', out: '出発済', inspected: '点検済', staying: '在室中', standby: '準備中', unused: '未使用' };
+  let administratorView = false;
+  const hasDeparted = room => room.departed ?? (room.status === '出発済');
+  const hasArrived = room => room.arrived ?? (room.status === '滞在中');
+  function roomState(room) {
+    if (hasDeparted(room)) return room.pre && room.post ? 'final' : 'out';
+    if (hasArrived(room)) return 'staying';
+    if (room.pre) return 'inspected';
+    return room.status === '未使用' ? 'unused' : 'standby';
+  }
+  const checklist = ['忘れ物・金庫', '茶器洗浄', '備品補充', 'クローゼット'];
+  const staff = ['佐倉', '森下', '白石', '藤野', '水原', '小森'];
+  const summaries = ['確認済', '部屋の臭い', '忘れ物あり', '備品破損あり', '出発前 ※引継済', 'その他 ※連絡済', '滞在', '滞在 ※掃除不要', '会食場', '備品貸出 ※要回収', '予備部屋', '緊急時用', '使用不可'];
+  const fields = {
+    pre: { name: '事前点検', choices: staff },
+    post: { name: '出発後確認', choices: staff },
+    summary: { name: '摘要', choices: summaries }
+  };
+  const floorOptions = ['all', ...floorRooms.map((_, index) => String(index + 1))];
+  const needsPost = room => hasDeparted(room) && !room.post;
+  function statusLabel(room) {
+    const state = roomState(room);
+    return `<span class="msd-tag msd-room-status" data-room-state="${state}">${stateLabels[state]}</span>`;
+  }
+  const earlyMark = room => room.early ? '<span class="msd-early" role="img" aria-label="アーリー" title="アーリー">E</span>' : '';
+  const person = (name, needsAttention) => {
+    if (name) return `<span class="msd-person">${safe(name)}</span>`;
+    if (needsAttention) return '<span class="msd-tag msd-wait">未登録</span>';
+    return '<span class="msd-missing">未登録</span>';
+  };
+
+  function roomRow(room, selectedRoom) {
+    const guest = room.guestName ? `${room.guestName} 様` : '';
+    const venue = String(room.venue ?? '').trim();
+    const label = `${room.number}号室、${stateLabels[roomState(room)]}${room.early ? '、アーリー' : ''}${guest ? '、' + guest : ''}${room.guests ? '、人数 ' + room.guests : ''}、担当 ${room.assignee || '未登録'}${venue ? '、会場 ' + venue : ''}、事前点検 ${room.pre || '未登録'}、出発後確認 ${room.post || '未登録'}`;
+    return `<li><button type="button" class="msd-row cursor-interaction" data-room="${room.number}" aria-label="${safe(label)}" aria-pressed="${room.number === selectedRoom}">
+      <span class="msd-room-id"><span class="msd-number"><span class="msd-number-text">${room.number}</span>${earlyMark(room)}</span>${statusLabel(room)}</span>
+      <span>${guest ? `<strong class="msd-person">${safe(guest)}</strong>${room.guests ? ` <span class="msd-missing">${safe(room.guests)}</span>` : ''}` : ''}
+        <span class="msd-row-meta"><span class="msd-row-assignee">担当 ${safe(room.assignee || '—')}</span>${venue ? `<span class="msd-row-venue">会場 ${safe(venue)}</span>` : ''}</span></span>
+      <span><span class="msd-mobile-label">事前点検</span>${person(room.pre, false)}</span>
+      <span><span class="msd-mobile-label">出発後確認</span>${person(room.post, needsPost(room))}</span>
+    </button></li>`;
+  }
+
+  function detail(room) {
+    const venue = String(room.venue ?? '').trim();
+    const registeredPre = room.pre ? `<span class="msd-person"><span aria-hidden="true">✓ </span>${safe(room.pre)}</span>` : '未登録';
+    const registeredPost = room.post ? person(room.post, false) : `<span${needsPost(room) ? ' class="msd-tag msd-wait"' : ''}>未登録</span>`;
+    const field = (key, value) => `<button class="msd-field cursor-interaction" type="button" data-field="${key}" disabled>
+      <span class="msd-meta">${fields[key].name}</span><span>${value}</span></button>`;
+    const stayControls = administratorView ?
+      `<label class="msd-stay-control"><input type="checkbox" data-arrival${hasArrived(room) ? ' checked' : ''}>到着</label>
+       <label class="msd-stay-control"><input type="checkbox" data-departure${hasDeparted(room) ? ' checked' : ''}>出発</label>` : statusLabel(room);
+    return `<div class="msd-detail-head"><h3>${room.number}号室${earlyMark(room)}</h3><div class="msd-detail-actions">${stayControls}</div></div>
+      <p class="msd-room-meta"><span>担当 <strong>${safe(room.assignee || '—')}</strong></span>${venue ? `<span>会場 <strong>${safe(venue)}</strong></span>` : ''}${administratorView ? statusLabel(room) : ''}</p>
+      <div class="msd-guest-info"><dl>
+        <div><dt class="msd-meta">芳名</dt><dd class="msd-guest-name">${room.guestName ? safe(room.guestName) + ' 様' : '—'}</dd>
+          ${room.reading ? `<dd class="msd-meta">${safe(room.reading)}</dd>` : ''}</div>
+        <div><dt class="msd-meta">人数</dt><dd class="msd-guest-count">${safe(room.guests || '—')}</dd></div>
+      </dl></div>
+      <div class="msd-detail-section">
+        ${field('summary', safe(room.summary || '—'))}
+        <div class="msd-note"><div><span class="msd-meta">備考</span><p data-room-note-text></p></div><button type="button" class="mh-home-pencil" data-note-edit aria-label="備考を編集"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 4 4M4 20l1-5L16 4a2.8 2.8 0 0 1 4 4L9 19z"/></svg></button></div>
+      </div>
+      <div class="msd-detail-section"><h4>点検項目</h4><ul class="msd-checks">
+        ${checklist.map((item, index) => `<li><label class="msd-check cursor-interaction">
+          <input type="checkbox" data-check="${index}" disabled${room.checks?.[index] ? ' checked' : ''}>${item}</label></li>`).join('')}
+      </ul>
+      <div class="msd-detail-grid">${field('pre', registeredPre)}${field('post', registeredPost)}</div></div>`;
+  }
+
+  root.innerHTML = `
+        <section data-page-panel="inspection" aria-label="客室点検">
+        <header class="mh-date-band" data-mh-page="客室点検"></header>
+        <p data-room-sync role="status" style="margin:5px 14px"></p><div class="msd-panes" hidden>
+          <div class="msd-list" aria-label="客室一覧">
+            <div class="msd-list-top">
+              <div class="msd-floors" role="group" aria-label="表示する階">
+                ${floorOptions.map(floor => `<button type="button" class="msd-floor cursor-interaction" data-floor="${floor}" aria-pressed="false">${floor === 'all' ? '全館' : floor + '階'}</button>`).join('')}
+              </div>
+              <span class="msd-context msd-count" role="status"></span>
+            </div>
+            <div class="msd-list-body"></div>
+          </div>
+          <div class="msd-detail" aria-label="選択した客室の詳細" aria-live="polite" aria-atomic="true"></div>
+        </div>
+        </section>
+        <section data-page-panel="map" aria-label="全館状況" hidden>
+          <header class="mh-date-band" data-mh-page="全館状況"></header>
+          <div class="msd-map-stage"><div class="msd-map-layout">
+            <div class="msd-map-actions">
+              <p class="msd-map-time" role="status">取得時刻 —</p>
+              <button type="button" class="msd-floor cursor-interaction" data-refresh-map>更新</button>
+            </div>
+            <div class="msd-map" aria-label="階別の客室配置"></div>
+            <span class="msd-map-error" role="alert"></span>
+          </div></div>
+          <ul class="msd-map-legend" aria-label="客室状態の凡例">${['unused', 'standby', 'inspected', 'staying', 'out', 'final'].map(key => `<li><span aria-hidden="true" class="msd-map-swatch" data-room-state="${key}"></span>${stateLabels[key]}</li>`).join('')}</ul>
+        </section>
+    <dialog class="msd-picker" aria-labelledby="msd-picker-title">
+      <div class="msd-picker-head"><h3 id="msd-picker-title"></h3><form method="dialog"><button type="submit">閉じる</button></form></div>
+      <div class="msd-picker-choices"></div>
+    </dialog>
+    <dialog class="msd-picker msd-note-editor" aria-labelledby="msd-note-title">
+      <form method="dialog">
+        <h3 id="msd-note-title">備考を編集</h3>
+        <textarea rows="4" aria-label="備考" maxlength="1000" autofocus></textarea><p data-room-note-error role="alert"></p>
+        <div class="msd-note-actions"><button type="submit" value="cancel" class="mh-action">取消</button><button type="submit" value="save" class="mh-action mh-primary">保存</button></div>
+      </form>
+    </dialog>`;
+  const floorButtons = root.querySelectorAll('[data-floor]');
+  const count = root.querySelector('.msd-count');
+  const list = root.querySelector('.msd-list-body');
+  const details = root.querySelector('.msd-detail');
+  const noteEditor = root.querySelector('.msd-note-editor');
+  const noteInput = noteEditor.querySelector('textarea');
+  const picker = root.querySelector('.msd-picker');
+  const pickerTitle = root.querySelector('#msd-picker-title');
+  const choices = root.querySelector('.msd-picker-choices');
+  const allRooms = floorRooms.flat();
+  const map = root.querySelector('.msd-map');
+  const mapTime = root.querySelector('.msd-map-time');
+  const mapError = root.querySelector('.msd-map-error');
+  const mapClock = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const pagePanels = root.querySelectorAll('[data-page-panel]');
+  let activeFloor;
+  let selected;
+  let editingField;
+
+  function renderMap() {
+    map.innerHTML = mapLayout.map((row, index) => `<div class="msd-map-line"><span class="msd-map-floor">${6 - index}階</span>${row.map(value => {
+      if (!value) return '<span aria-hidden="true"></span>';
+      const room = allRooms.find(item => Number(item.number) === value);
+      const status = roomState(room);
+      const surname = room.guestName?.split(/[ \u3000]+/)[0] || (room.summary === '予備部屋' ? '予備' : '');
+      return `<button type="button" class="msd-map-tile cursor-interaction" data-map-room="${value}" data-room-state="${status}"${room.early ? ' data-map-early' : ''}
+        aria-label="${value}号室、${stateLabels[status]}${room.early ? '、アーリー' : ''}${surname ? '、' + safe(surname) : ''}${room.guests ? '、人数 ' + safe(room.guests) : ''}、客室点検を開く">
+        <strong>${value}</strong>${surname ? `<small>${safe(surname)}</small>` : ''}${room.guests ? `<small>${safe(room.guests)}</small>` : ''}</button>`;
+    }).join('')}</div>`).join('');
+  }
+
+  const syncText = root.querySelector('[data-room-sync]');
+  let pendingLoad;
+  function applySnapshot(snapshot) {
+    if (snapshot.rooms.length !== allRooms.length || allRooms.some(room =>
+      !snapshot.rooms.some(source => source.number === room.number))) {
+      throw new Error('シートと画面の客室番号が一致しません。');
+    }
+    for (const incoming of snapshot.rooms) {
+      Object.assign(allRooms.find(room => room.number === incoming.number), incoming);
+    }
+    version = snapshot.version;
+    date = snapshot.date;
+    ready = true;
+    root.querySelector('.msd-panes').hidden = false;
+    for (const header of root.querySelectorAll('.mh-date-band')) {
+      setHubDate(header.querySelector('.mh-target-date'), date);
+      header.querySelector('.mh-weather')?.setAttribute('hidden', '');
+    }
+    showFloor(activeFloor || '1', selected?.number || '105');
+    renderMap();
+    mapTime.textContent = mapClock.format(new Date()) + ' 取得';
+  }
+  function refreshMap() {
+    if (busy) return Promise.resolve();
+    if (pendingLoad) return pendingLoad;
+    syncText.textContent = '客室データを読み込んでいます。';
+    pendingLoad = run('loadServiceHubTrial').then(snapshot => {
+      applySnapshot(snapshot);
+      syncText.textContent = '';
+      mapError.textContent = '';
+    }).catch(error => {
+      const message = error?.message || '客室データを取得できませんでした。';
+      syncText.textContent = message;
+      mapError.textContent = message;
+    }).finally(() => { pendingLoad = null; });
+    return pendingLoad;
+  }
+
+  async function saveRoom(room, field, value) {
+    if (busy || !ready || pendingLoad) return false;
+    busy = true;
+    syncText.textContent = '保存中…';
+    noteEditor.querySelector('[data-room-note-error]').textContent = '';
+    try {
+      applySnapshot(await run('saveServiceHubTrial', {room:room.number, field, value,
+        previous:room[field], version, date}));
+      syncText.textContent = '保存しました。';
+      return true;
+    } catch (error) {
+      syncText.textContent = error?.message || '保存できませんでした。';
+      noteEditor.querySelector('[data-room-note-error]').textContent = syncText.textContent;
+      showFloor(activeFloor, selected.number);
+      return false;
+    } finally {
+      busy = false;
+    }
+  }
+
+  root.querySelector('[data-refresh-map]').addEventListener('click', refreshMap);
+
+  function showPage(page) {
+    pagePanels.forEach(panel => { panel.hidden = panel.dataset.pagePanel !== page; });
+    void refreshMap();
+  }
+
+  function selectRoom(room) {
+    const roomChanged = selected !== room;
+    selected = room;
+    list.querySelectorAll('[data-room]').forEach(button => {
+      button.setAttribute('aria-pressed', String(button.dataset.room === room.number));
+    });
+    details.innerHTML = detail(room);
+    details.querySelector('[data-room-note-text]').textContent = room.note || '—';
+    window.lucide?.createIcons({ attrs: { width: 16, height: 16, 'stroke-width': 1.5 } });
+    if (roomChanged) details.scrollTop = 0;
+  }
+
+  const roomColumns = '<div class="msd-columns" aria-hidden="true"><span>客室・状況</span><span>芳名・担当・会場</span><span>事前点検</span><span>出発後確認</span></div>';
+
+  function showFloor(floor, preferredRoom) {
+    activeFloor = floor;
+    const fullView = floor === 'all';
+    const visibleRooms = fullView ? allRooms : floorRooms[Number(floor) - 1];
+    const nextRoom = visibleRooms.find(room => room.number === preferredRoom) || visibleRooms[0];
+    const renderList = rooms => `${roomColumns}<ul class="msd-rooms">${rooms.map(room => roomRow(room, nextRoom.number)).join('')}</ul>`;
+
+    floorButtons.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.floor === floor)));
+    count.textContent = `${visibleRooms.length}室`;
+    list.innerHTML = fullView ? floorRooms.map(renderList).join('') : renderList(visibleRooms);
+    selectRoom(nextRoom);
+  }
+
+  function openRoom(room) {
+    showFloor(room[0], room);
+    openInspection();
+    list.querySelector(`[data-room="${room}"]`)?.focus();
+  }
+
+  map.addEventListener('click', event => {
+    const button = event.target.closest('[data-map-room]');
+    if (button) openRoom(button.dataset.mapRoom);
+  });
+
+  floorButtons.forEach(button => button.addEventListener('click', () => {
+    if (activeFloor === button.dataset.floor) return;
+    showFloor(button.dataset.floor, selected.number);
+  }));
+  list.addEventListener('click', event => {
+    const button = event.target.closest('[data-room]');
+    if (!button) return;
+    selectRoom(allRooms.find(room => room.number === button.dataset.room));
+  });
+  details.addEventListener('change', async event => {
+    if (!event.target.matches('[data-arrival], [data-departure]')) return;
+    const field = event.target.matches('[data-arrival]') ? 'arrived' : 'departed';
+    const nextValue = event.target.checked;
+    event.target.checked = !!selected[field];
+    if (administratorView) await saveRoom(selected, field, nextValue);
+  });
+  noteEditor.querySelector('form').addEventListener('submit', async event => {
+    if (event.submitter?.value !== 'save') return;
+    event.preventDefault();
+    const button = event.submitter;
+    const value = noteInput.value;
+    button.disabled = true;
+    try {
+      if (await saveRoom(selected, 'note', value)) noteEditor.close();
+    } finally {
+      button.disabled = false;
+    }
+  });
+  details.addEventListener('click', event => {
+    if (!ready || busy || pendingLoad) return;
+    if (event.target.closest('[data-note-edit]')) {
+      noteEditor.querySelector('[data-room-note-error]').textContent = '';
+      noteEditor.querySelector('h3').textContent = selected.number + '号室の備考';
+      noteInput.value = selected.note || '';
+      noteEditor.showModal();
+      return;
+    }
+    const button = event.target.closest('[data-field]');
+    if (!button) return;
+    editingField = button.dataset.field;
+    const field = fields[editingField];
+    pickerTitle.textContent = `${selected.number}号室の${field.name}`;
+    const selectedValue = selected[editingField] || '';
+    choices.innerHTML = ['', ...field.choices].map(value =>
+      `<button type="button" data-option="${value}" aria-pressed="${value === selectedValue}">${value || '登録なし'}</button>`
+    ).join('');
+    picker.showModal();
+  });
+  choices.addEventListener('click', event => {
+    const button = event.target.closest('[data-option]');
+    if (!button) return;
+    selected[editingField] = button.dataset.option;
+    picker.close();
+    showFloor(activeFloor, selected.number);
+    details.querySelector(`[data-field="${editingField}"]`)?.focus();
+  });
+  showFloor('1', '105');
+  return {
+    showPage, openRoom,
+    setAdministratorView(enabled) {
+      administratorView = enabled;
+      selectRoom(selected);
+    },
+    pendingPost: () => allRooms.filter(needsPost).map(room => room.number)
+  };
+}
+
+
+(() => {
+  const hub = document.getElementById("matsudaya-service-hub");
+  const serviceWorkflow=hub.querySelector("#assignee-wizard").demoWorkflow;
+  const screens = [...hub.querySelectorAll('[data-screen]')];
+  const nav = [...hub.querySelectorAll('.mh-nav [data-go]')];
+  const roomInspection = createRoomInspection(hub.querySelector('#matsudaya-status-design'), () => openScreen('rooms'));
+  const modeButtons = hub.querySelectorAll('[data-demo-mode]');
+  const frontDialog = hub.querySelector('.mh-front-code');
+  const frontForm = frontDialog.querySelector('form');
+  const frontInput = frontDialog.querySelector('input');
+  const frontError = frontDialog.querySelector('[role="alert"]');
+  const frontSubmit = frontForm.querySelector('[type="submit"]');
+  const frontVerifier = '5ac01a6384b988a2ead951b1b01e3583507592105c98b5f937f0b4b44a2178ba';
+  let frontAttempt = 0;
+  function setStaffMode(mode) {
+    hub.dataset.staffMode = mode;
+    roomInspection.setAdministratorView(mode === 'front');
+    modeButtons.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.demoMode === mode)));
+  }
+  modeButtons.forEach(button => button.addEventListener('click', () => {
+    if (button.getAttribute('aria-pressed') === 'true') return;
+    if (button.dataset.demoMode === 'service') {
+      setStaffMode('service');
+      return;
+    }
+    frontAttempt++;
+    frontForm.reset();
+    frontError.textContent = '';
+    frontSubmit.disabled = false;
+    frontDialog.showModal();
+  }));
+  frontDialog.querySelector('[data-front-cancel]').addEventListener('click', () => { frontAttempt++; frontDialog.close(); });
+  frontDialog.addEventListener('cancel', () => { frontAttempt++; });
+  frontDialog.addEventListener('close', () => frontForm.reset());
+  frontForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (frontSubmit.disabled) return;
+    const attempt = ++frontAttempt;
+    frontSubmit.disabled = true;
+    frontError.textContent = '';
+    try {
+      const bytes = new TextEncoder().encode('matsudaya-front-demo:' + frontInput.value);
+      const digest = await crypto.subtle.digest('SHA-256', bytes);
+      if (attempt !== frontAttempt || !frontDialog.open) return;
+      const entered = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+      if (entered === frontVerifier) {
+        setStaffMode('front');
+        frontDialog.close();
+      } else {
+        frontError.textContent = 'パスコードが違います。';
+        frontInput.select();
+      }
+    } catch {
+      if (attempt === frontAttempt && frontDialog.open) frontError.textContent = 'この環境ではパスコードを照合できませんでした。';
+    } finally {
+      if (attempt === frontAttempt) frontSubmit.disabled = false;
+    }
+  });
+  hub.querySelectorAll('[data-mh-page]').forEach(header => mountHubDateBand(header, header.dataset.mhPage));
+
+  const handoverRows = new Map();
+  const handoverList = hub.querySelector('[data-home-handover]');
+  const handoverTemplate = hub.querySelector('[data-home-handover-row]');
+  const handoverReader = hub.querySelector('.mh-handover-reader');
+
+  function fitHandoverPreview(text, full) {
+    full.hidden = true;
+    if (!text.classList.contains('mh-muted') && text.scrollHeight > text.clientHeight + 1) full.hidden = false;
+  }
+
+  let handoverWidth;
+  new ResizeObserver(([entry]) => {
+    const width = entry.contentRect.width;
+    if (width === handoverWidth) return;
+    handoverWidth = width;
+    for (const view of handoverList.querySelectorAll('.mh-handover-view')) {
+      fitHandoverPreview(view.querySelector('p'), view.querySelector('.mh-handover-full'));
+    }
+  }).observe(handoverList);
+
+  function appendHomeHandoverRow(id, index) {
+    const row = handoverTemplate.content.firstElementChild.cloneNode(true);
+    const view = row.querySelector('.mh-handover-view');
+    const text = view.querySelector('p');
+    const full = view.querySelector('.mh-handover-full');
+    const edit = view.querySelector('.mh-home-pencil');
+    const form = row.querySelector('form');
+    const input = form.querySelector('textarea');
+    const alert = form.querySelector('[role=alert]');
+    const cancel = form.querySelector('[type=button]');
+    const save = form.querySelector('[type=submit]');
+    const label = '申し送り ' + (index + 1) + '件目';
+    edit.setAttribute('aria-label', label + 'を編集');
+    full.setAttribute('aria-label', label + 'の全文を読む');
+    input.setAttribute('aria-label', label + 'の本文');
+    let latest = '';
+    let previous = '';
+
+    function refresh(value) {
+      latest = value;
+      const empty = !value.trim();
+      text.textContent = empty ? '申し送りを書く' : value;
+      text.classList.toggle('mh-muted', empty);
+      fitHandoverPreview(text, full);
+    }
+
+    function closeEditor() {
+      view.hidden = false;
+      form.hidden = true;
+      fitHandoverPreview(text, full);
+      edit.focus();
+    }
+
+    full.addEventListener('click', () => {
+      handoverReader.querySelector('h2').textContent = label;
+      const body = handoverReader.querySelector('[data-home-handover-body]');
+      body.textContent = latest;
+      handoverReader.showModal();
+      body.scrollTop = 0;
+    });
+    edit.addEventListener('click', () => {
+      previous = latest;
+      input.value = latest;
+      alert.textContent = '';
+      view.hidden = true;
+      form.hidden = false;
+      input.focus();
+    });
+    cancel.addEventListener('click', closeEditor);
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (save.disabled) return;
+      save.disabled = cancel.disabled = input.readOnly = true;
+      alert.textContent = '';
+      try {
+        const result = await serviceWorkflow.saveHomeHandover(id, input.value, previous);
+        refresh(result.text);
+        closeEditor();
+      } catch (error) {
+        alert.textContent = error.message || '申し送りを保存できませんでした。';
+        input.focus();
+      } finally {
+        save.disabled = cancel.disabled = input.readOnly = false;
+      }
+    });
+    handoverList.append(row);
+    handoverRows.set(id, refresh);
+    return refresh;
+  }
+
+  function renderHome() {
+    const data = serviceWorkflow.homeData();
+    const attendance = data.attendance.map(([label, names]) => {
+      const row = document.createElement('div');
+      const term = document.createElement('dt');
+      term.textContent = label;
+      const description = document.createElement('dd');
+      description.textContent = names || '—';
+      row.append(term, description);
+      return row;
+    });
+    hub.querySelector('[data-home-attendance]').replaceChildren(...attendance);
+    data.handover.forEach(({id, text}, index) => {
+      const refresh = handoverRows.get(id) || appendHomeHandoverRow(id, index);
+      refresh(text);
+    });
+    const {done, total, remaining} = data.completion;
+    hub.querySelector('[data-home-completed]').textContent = `${done}/${total}`;
+    const meter = hub.querySelector('[data-home-meter]');
+    meter.max = total || 1;
+    meter.value = done;
+    const remainingDetails = hub.querySelector('[data-home-remaining]');
+    remainingDetails.hidden = remaining.length === 0;
+    if (remainingDetails.hidden) remainingDetails.open = false;
+    hub.querySelector('[data-home-remaining-label]').textContent = `残り${remaining.length}件の業務`;
+    hub.querySelector('[data-home-remaining-list]').replaceChildren(...remaining.map(name => {
+      const item = document.createElement('li');
+      item.textContent = name;
+      return item;
+    }));
+    const pending = roomInspection.pendingPost();
+    hub.querySelector('[data-home-pending-count]').textContent = `${pending.length}室`;
+    hub.querySelector('[data-home-pending]').replaceChildren(...pending.map(number => {
+      const item = document.createElement('li');
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = number;
+      button.setAttribute('aria-label', `${number}号室の点検を開く`);
+      button.addEventListener('click', () => roomInspection.openRoom(number));
+      item.append(button);
+      return item;
+    }));
+    if (window.lucide) window.lucide.createIcons({ attrs: { width: 16, height: 16, 'stroke-width': 1.5 } });
+  }
+
+  function openScreen(name, shortcut, requestedDate, requestedIntent) {
+    const opensService = name === 'attendance' || name === 'assign' || name === 'progress';
+    const opensRooms = name === 'rooms' || name === 'map';
+    for (const screen of screens) screen.hidden = screen.dataset.screen !== (opensService ? 'service' : opensRooms ? 'rooms' : name);
+    if (opensRooms) roomInspection.showPage(name === 'map' ? 'map' : 'inspection');
+    if (opensService) serviceWorkflow.open(name === 'progress' ? 'view' : name, shortcut, requestedDate, requestedIntent);
+    if (name === 'home') {
+      hub.querySelector('[data-home-remaining]').open = false;
+      renderHome();
+    }
+    hub.querySelector('.mh-main').scrollTop = 0;
+    for (const button of nav) {
+      if (button.dataset.go === name) button.setAttribute('aria-current', 'page');
+      else button.removeAttribute('aria-current');
+    }
+  }
+
+  hub.addEventListener('assignment-entry', ({detail}) => openScreen(detail.name, undefined, detail.date, detail.intent));
+  hub.addEventListener('click', (event) => {
+    const route = event.target.closest('[data-go]');
+    if (route) {
+      const page = route.dataset.go;
+      openScreen(page, route.dataset.homeAction);
+      if (!nav.includes(route) && !hub.querySelector('dialog[open]')) nav.find((button) => button.dataset.go === page).focus();
+    }
+  });
+  renderHome();
+  void serviceWorkflow.draftsReady.then(()=>{
+    if(!hub.querySelector('.mh-home').hidden)renderHome();
+  });
+})();
+</script>
+
+</body>
+</html>
