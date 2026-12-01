@@ -2271,7 +2271,7 @@ function createRoomInspection(root, openInspection) {
     const number = String(value);
     return sampleRooms.find(room => room.number === number) || { number, status: '未使用' };
   }));
-  const stateLabels = { final: '最終完了', out: '出発済', inspected: '点検済', staying: '滞在中', standby: '準備中', unused: '未使用' };
+  const stateLabels = { final: '最終完了', out: '出発済', inspected: '点検済', staying: '在室中', standby: '準備中', unused: '未使用' };
   let administratorView = false;
   const hasDeparted = room => room.departed ?? (room.status === '出発済');
   const hasArrived = room => room.arrived ?? (room.status === '滞在中');
@@ -2368,7 +2368,7 @@ function createRoomInspection(root, openInspection) {
             <div class="msd-map" aria-label="階別の客室配置"></div>
             <span class="msd-map-error" role="alert"></span>
           </div></div>
-          <ul class="msd-map-legend" aria-label="客室状態の凡例">${['unused', 'standby', 'inspected', 'staying', 'out', 'final'].map(key => `<li><span aria-hidden="true" class="msd-map-swatch" data-room-state="${key}"></span>${key === 'staying' ? '在室中' : stateLabels[key]}</li>`).join('')}</ul>
+          <ul class="msd-map-legend" aria-label="客室状態の凡例">${['unused', 'standby', 'inspected', 'staying', 'out', 'final'].map(key => `<li><span aria-hidden="true" class="msd-map-swatch" data-room-state="${key}"></span>${stateLabels[key]}</li>`).join('')}</ul>
         </section>
     <dialog class="msd-picker" aria-labelledby="msd-picker-title">
       <div class="msd-picker-head"><h3 id="msd-picker-title"></h3><form method="dialog"><button type="submit">閉じる</button></form></div>
