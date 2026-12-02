@@ -1186,6 +1186,7 @@
         <div class="mh-mode-options" role="group" aria-labelledby="mh-mode-title">
           <button type="button" class="mh-action" data-demo-mode="front" aria-pressed="false">フロント</button>
           <button type="button" class="mh-action" data-demo-mode="service" aria-pressed="true">サービス</button>
+          <label><input type="checkbox" data-remember-front> このフロント専用端末でモードを保持</label>
         </div>
       </section>
       <dialog class="mh-front-code" aria-labelledby="mh-front-code-title">
@@ -1220,7 +1221,7 @@ const pagesConnection = (() => {
   const status = document.getElementById('hub-pages-status');
   const alert = document.getElementById('hub-pages-alert');
   const hex = bytes => Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
-  let session = sessionStorage.getItem(sessionKey);
+  let session = localStorage.getItem(sessionKey);
   function showStatus(message) {
     status.textContent = message;
     login.hidden = !!session;
@@ -1237,7 +1238,7 @@ const pagesConnection = (() => {
     if (!reply.ok) {
       if (reply.auth) {
         session = null;
-        sessionStorage.removeItem(sessionKey);
+        localStorage.removeItem(sessionKey);
         showStatus('Googleで接続し直してください。');
       }
       throw new Error(reply.message || '客室台帳に接続できませんでした。');
@@ -1261,7 +1262,7 @@ const pagesConnection = (() => {
     try {
       if (session) await send('logout', { session });
     } finally {
-      sessionStorage.removeItem(sessionKey);
+      localStorage.removeItem(sessionKey);
       location.reload();
     }
   });
@@ -1279,7 +1280,7 @@ const pagesConnection = (() => {
       if (!pending || pending.challenge !== grant[2] || Date.now() > pending.expires) throw new Error();
       localStorage.removeItem(proofKey);
       session = await send('redeem', { grant: grant[1], proof: pending.proof });
-      sessionStorage.setItem(sessionKey, session);
+      localStorage.setItem(sessionKey, session);
       showStatus('接続済み');
     } catch {
       showStatus('接続できませんでした。「Googleで接続」から開き直してください。');
@@ -2404,6 +2405,12 @@ function createRoomInspection(root, openInspection) {
   let date;
   let writeTail = Promise.resolve();
   const pendingChecks = new Map();
+  const pendingFields = new Map();
+  function displayedRoom(room) {
+    const visible = {...room};
+    for (const [field, change] of pendingFields.get(room.number) || []) visible[field] = change.value;
+    return visible;
+  }
   const canSelectPost = room => room.checks?.length === 4 && room.checks.every((checked, index) =>
     pendingChecks.get(room.number + ':' + index)?.value ?? checked);
 
@@ -2561,6 +2568,9 @@ function createRoomInspection(root, openInspection) {
   }
 
   const syncText = root.querySelector('[data-room-sync]');
+  const retries = document.createElement('div');
+  syncText.after(retries);
+  const failedEdits = new Map();
   let pendingLoad;
   let polling = false;
   let pollError = '';
@@ -2641,20 +2651,38 @@ function createRoomInspection(root, openInspection) {
 
   function saveRoom(room, field, value, pending) {
     writeGeneration++;
-    const operation = writeTail.then(() => pending?.covered ? true : persistRoom(room, field, value, pending));
+    const editDate = date;
+    let edits = pendingFields.get(room.number);
+    const edit = {value};
+    if (!field.startsWith('check')) {
+      if (!edits) pendingFields.set(room.number, edits = new Map());
+      edits.set(field, edit);
+      showFloor(activeFloor, selected.number);
+      renderMap();
+    }
+    const operation = writeTail.then(() => pending?.covered ? true : persistRoom(room, field, value, pending, editDate)).finally(() => {
+      if (edits?.get(field) !== edit) return;
+      edits.delete(field);
+      if (!edits.size) pendingFields.delete(room.number);
+      showFloor(activeFloor, selected.number);
+      renderMap();
+    });
     writeTail = operation.catch(() => false);
     return operation;
   }
 
-  async function persistRoom(room, field, value, pending) {
+  async function persistRoom(room, field, value, pending, editDate) {
     if (pendingLoad) await pendingLoad;
     if (!ready) return false;
     busy = true;
     syncText.textContent = '保存中…';
     noteEditor.querySelector('[data-room-note-error]').textContent = '';
+    const isCheck = field.startsWith('check');
+    const index = isCheck ? Number(field.slice(5)) : null;
+    const previous = isCheck ? room.checks[index] : room[field];
+    const key = room.number + ':' + field;
     try {
-      const isCheck = field.startsWith('check');
-      const index = isCheck ? Number(field.slice(5)) : null;
+      if (editDate !== date) throw new Error('日付が変わりました。');
       const result = await run('saveServiceHubTrial', {room:room.number, field, value,
         previous:isCheck ? room.checks[index] : room[field], version, date, compact:isCheck,
         completeChecks:field === 'post' && pending?.size > 0});
@@ -2666,8 +2694,35 @@ function createRoomInspection(root, openInspection) {
         applySnapshot(result);
       }
       syncText.textContent = '保存しました。';
+      failedEdits.get(key)?.remove();
+      failedEdits.delete(key);
       return true;
     } catch (error) {
+      failedEdits.get(key)?.remove();
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      const label = isCheck ? checklist[index] : ({pre:'事前点検', post:'出発後確認', note:'備考', arrived:'到着', departed:'出発'})[field];
+      retry.textContent = room.number + '号室 ' + label + ' の保存を再試行';
+      retry.addEventListener('click', async () => {
+        if (busy || retry.disabled) return;
+        retry.disabled = true;
+        try {
+          const snapshot = await run('loadServiceHubTrial');
+          if (busy || failedEdits.get(key) !== retry) return;
+          const current = snapshot.rooms.find(item => item.number === room.number);
+          const actual = isCheck ? current?.checks[index] : current?.[field];
+          if (snapshot.date !== editDate || (actual !== previous && actual !== value)) {
+            syncText.textContent = '日付または内容が変わりました。最新の状態を確認してください。';
+            return;
+          }
+          applySnapshot(snapshot);
+          void saveRoom(room, field, value);
+        } catch (error) {
+          syncText.textContent = error.message;
+        } finally { retry.disabled = false; }
+      });
+      failedEdits.set(key, retry);
+      retries.append(retry);
       syncText.textContent = room.number + '号室 保存未確認。' + (error?.message || '保存できませんでした。');
       noteEditor.querySelector('[data-room-note-error]').textContent = syncText.textContent;
       if (!field.startsWith('check')) showFloor(activeFloor, selected.number);
@@ -2696,7 +2751,7 @@ function createRoomInspection(root, openInspection) {
     list.querySelectorAll('[data-room]').forEach(button => {
       button.setAttribute('aria-pressed', String(button.dataset.room === room.number));
     });
-    details.innerHTML = detail(room);
+    details.innerHTML = detail(displayedRoom(room));
     for (const input of details.querySelectorAll('[data-check]')) {
       const pending = pendingChecks.get(room.number + ':' + input.dataset.check);
       if (pending) input.checked = pending.value;
@@ -2774,15 +2829,15 @@ function createRoomInspection(root, openInspection) {
     const value = noteInput.value;
     button.disabled = true;
     try {
-      if (await saveRoom(selected, 'note', value)) noteEditor.close();
+      noteEditor.close();
+      void saveRoom(selected, 'note', value);
     } finally {
       button.disabled = false;
     }
   });
   details.addEventListener('click', event => {
-    if (!ready || pendingLoad) return;
+    if (!ready) return;
     if (event.target.closest('[data-note-edit]')) {
-      if (busy) return;
       noteEditor.querySelector('[data-room-note-error]').textContent = '';
       noteEditor.querySelector('h3').textContent = selected.number + '号室の備考';
       noteInput.value = selected.note || '';
@@ -2855,10 +2910,24 @@ function createRoomInspection(root, openInspection) {
     roomInspection.setAdministratorView(mode === 'front');
     modeButtons.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.demoMode === mode)));
   }
+  const rememberFront = hub.querySelector('[data-remember-front]');
+  const frontKey = 'matsudaya-hub-front-device';
+  function storeFrontMode() {
+    try {
+      if (rememberFront.checked && hub.dataset.staffMode === 'front') localStorage.setItem(frontKey, 'front');
+      else localStorage.removeItem(frontKey);
+    } catch {}
+  }
+  rememberFront.addEventListener('change', storeFrontMode);
+  try {
+    rememberFront.checked = localStorage.getItem(frontKey) === 'front';
+    if (rememberFront.checked) setStaffMode('front');
+  } catch {}
   modeButtons.forEach(button => button.addEventListener('click', () => {
     if (button.getAttribute('aria-pressed') === 'true') return;
     if (button.dataset.demoMode === 'service') {
       setStaffMode('service');
+      storeFrontMode();
       return;
     }
     frontAttempt++;
@@ -2883,6 +2952,7 @@ function createRoomInspection(root, openInspection) {
       const entered = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
       if (entered === frontVerifier) {
         setStaffMode('front');
+        storeFrontMode();
         frontDialog.close();
       } else {
         frontError.textContent = 'パスコードが違います。';
