@@ -1179,7 +1179,7 @@
         <p id="hub-pages-status" role="status" style="margin:6px 0"></p>
         <button id="hub-pages-login" class="mh-action mh-primary" type="button">Googleで接続</button>
         <button id="hub-pages-logout" class="mh-action" type="button" hidden>接続解除</button>
-        <p class="mh-muted" style="margin-top:8px">到着・出発・備考・点検項目を保存できます。出勤者・担当割り・申し送りはデモです。</p>
+        <p class="mh-muted" style="margin-top:8px">到着・出発・備考・点検項目を保存できます。出勤者・担当割り・申し送りは既存のミーティングシートと連動します。</p>
       </section>
       <section class="mh-panel">
         <h2 id="mh-mode-title">モード</h2>
@@ -1304,8 +1304,44 @@ const pagesConnection = (() => {
   };
 })();
 
-const hubDemoToday = '2026-11-29';
-const hubDemoRokuyo = {'2026-11-28': '大安', [hubDemoToday]: '赤口', '2026-11-30': '先勝'};
+const meetingConnection = (() => {
+  const api = 'https://script.google.com/macros/s/AKfycbzhoY6tIEZzFpPAONzfDnn7F7PFu06o_xPqfCq3Ot_ereBqryArSwYlnes2JJELm_Id0Q/exec';
+  const registrationKey = 'service-assignment-registration';
+  const url = 'https://matsudaya-vp.github.io/service-assignment/';
+  const dateFormat = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit'
+  });
+  function today() {
+    const parts = Object.fromEntries(dateFormat.formatToParts(Date.now()).map(({type,value})=>[type,value]));
+    return parts.year + '-' + parts.month + '-' + parts.day;
+  }
+  function registration() {
+    try {
+      const value = JSON.parse(localStorage.getItem(registrationKey) || 'null');
+      return typeof value?.session === 'string' && value.expires > Date.now() ? value : null;
+    } catch { return null; }
+  }
+  async function request(action, payload) {
+    const active = registration();
+    if (!active) throw new Error('担当割りアプリでGoogleログインしてください。');
+    const response = await fetch(api, {
+      method:'POST', credentials:'omit', cache:'no-store', referrerPolicy:'no-referrer',
+      body: JSON.stringify({action, payload, session:active.session}), signal:AbortSignal.timeout(30000)
+    });
+    if (!response.ok) throw new Error('ミーティングシートに接続できませんでした。');
+    const reply = await response.json();
+    if (registration()?.session === active.session) {
+      if (reply.code === 'SIGN_IN') localStorage.removeItem(registrationKey);
+      else if (reply.registration) localStorage.setItem(registrationKey, JSON.stringify(reply.registration));
+    }
+    if (!reply.ok) throw new Error(reply.message || 'ミーティングシートの操作を完了できませんでした。');
+    return reply.data;
+  }
+  return { today, registration, registrationKey, request, url };
+})();
+
+const hubDemoToday = meetingConnection.today();
+const hubDemoRokuyo = {};
 const hubDateFormatter = new Intl.DateTimeFormat('ja-JP', {
   timeZone: 'Asia/Tokyo', year: 'numeric', month: 'numeric', day: 'numeric', weekday: 'short'
 });
@@ -1333,7 +1369,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   let saving = false;
   const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, char =>
     ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[char]);
-  const today = () => hubDemoToday;
+  const today = () => meetingConnection.today();
   const writable = () => snapshot.date >= today();
   const hiddenTaskId = "task-13";
   const primaryTasks = snapshot.tasks.filter(task => task.id.startsWith("task-") && task.id !== hiddenTaskId);
@@ -1564,24 +1600,12 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
  const attendanceImpact=root.querySelector('#aw-attendance-impact');
  const storageError=root.querySelector('[data-aw-storage-error]');
  let monitor=false;
- let session=true;
- const demoDates=['2026-11-28',hubDemoToday,'2026-11-30'];
- const today=demoDates[1];
- const service=['佐倉','森下','白石','藤野','水原','早瀬','浅野','小森','小川'];
- const front=['西田','高原','小野'];
- const labels=Object.fromEntries(data.tasks.map(task=>[task.id,task.id.startsWith('floor-')?task.name.split(' ')[0]:task.name]));
- const initialAssignments=()=>Object.fromEntries(allTasks.map(({id})=>[id,{main:'ーー',sub:'ーー'}]));
- const records=Object.fromEntries(demoDates.map(day=>[day,{
-  revision:1, people:service, front, labels, attendance:emptyAttendance(), attendanceRegistered:false, assignments:initialAssignments(),
-  completion:Object.fromEntries(allTasks.filter(({id})=>id.startsWith('task-')||id.startsWith('clean-')||/floor-.*-(27|34)$/.test(id)).map(({id})=>[id,false])),
-  notes:{},handover:[{id:'handover-0',text:'301号室は早めのご到着予定。点検が済み次第、フロントへ連絡。'},{id:'handover-1',text:''},{id:'handover-2',text:''}]
- }]));
- const starter=records[today];
- starter.attendanceRegistered=true;
- starter.attendance=[['佐倉','森下','白石'],['藤野','水原'],['早瀬','浅野'],['小森'],['西田']];
- starter.completion['task-14']=true;
- for(let floor=0;floor<6;floor++) starter.assignments['floor-'+(floor+13)+'-41']={main:service[floor],sub:service[floor+1]};
- const demoSchedule={yesterday:demoDates[0],previous:demoDates[0],today,tomorrow:demoDates[2],reopening:demoDates[2],modes:{},tasks:{}};
+ let session=Boolean(meetingConnection.registration());
+ let today=meetingConnection.today();
+ const records=Object.create(null);
+ let homeError='';
+ let homeRecord;
+ let homeRequest;
  const draftByDate=new Map();
  const failedWrites=new Set();
  const previewStorage=typeof window.openai?.setWidgetState==='function';
@@ -1589,7 +1613,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
  const pendingDays=new Set();
  let previewWrite=Promise.resolve();
  const draftDb=previewStorage?null:new Promise((resolve,reject)=>{
-  const open=indexedDB.open('matsudaya-service-hub-demo-v1',1);
+  const open=indexedDB.open('matsudaya-service-hub-meeting-v1',1);
   open.onupgradeneeded=()=>open.result.createObjectStore('assignments',{keyPath:'date'});
   open.onsuccess=()=>resolve(open.result);
   open.onerror=()=>reject(open.error);
@@ -1605,12 +1629,8 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
  }
  function restoreStoredDays(entries){
   if(!Array.isArray(entries))return;
-  for(const {date,confirmed,draft} of entries){
-   if(!Object.hasOwn(records,date)||date<today||pendingDays.has(date))continue;
-   storedDays.set(date,{date,confirmed,draft});
-   Object.assign(records[date],confirmed);
-   if(draft?.revision===records[date].revision)draftByDate.set(date,draft);
-   else draftByDate.delete(date);
+  for(const {date,draft} of entries){
+   if(date>=meetingConnection.today() && draft && !pendingDays.has(date)) draftByDate.set(date,draft);
   }
  }
  const previewDays=snapshot=>snapshot?.privateContent?.assignmentDays;
@@ -1636,8 +1656,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   storageError.textContent=failed?'端末に保存できませんでした。入力はこのページを開いている間は保持されます。':'';
  }
  function persistDate(date){
-  const {revision,attendance,attendanceRegistered,assignments}=records[date];
-  const entry=structuredClone({date,confirmed:{revision,attendance,attendanceRegistered,assignments},draft:draftByDate.get(date)??null});
+  const entry=structuredClone({date,draft:draftByDate.get(date)??null});
   pendingDays.add(date);
   let write;
   if(previewStorage){
@@ -1667,48 +1686,45 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
     .filter(role=>removed.has(value[role])).map(role=>({id,role,person:value[role]})));
  }
  async function request(action,payload){
-  if(action==='schedule')return structuredClone(demoSchedule);
-  await draftsReady;
-  const record=records[payload.date];
-  if(!record)throw new Error('この日付のデモデータがありません。');
-  if(action==='load')return structuredClone(record);
-  if(payload.date<today)throw new Error('この日は閲覧専用です。');
-  if(action==='save'||action==='save-attendance'){
-   if(record.revision!==payload.revision)throw new Error('担当データを読み直してください。');
-   if(action==='save-attendance'){
-    const attendance=structuredClone(payload.attendance);
-    const assignments=structuredClone(record.assignments);
-    for(const {id,role} of affectedAssignments(record.attendance,attendance,assignments)) assignments[id][role]=unassignedValue;
-    const checkpoint=draftByDate.get(payload.date);
-    if(checkpoint){
-     const draftAssignments=structuredClone(checkpoint.assignments);
-     for(const {id,role} of affectedAssignments(record.attendance,attendance,draftAssignments)) draftAssignments[id][role]=unassignedValue;
-     draftByDate.set(payload.date,{...checkpoint,revision:record.revision+1,assignments:draftAssignments});
+  session=Boolean(meetingConnection.registration());
+  try {
+   if(action==='save'||action==='save-attendance'){
+    const loaded=records[payload.date];
+    if(!loaded || loaded.revision!==payload.revision) throw new Error('担当データを読み直してください。');
+    const attendance=payload.attendance??loaded.attendance;
+    const assignments=structuredClone(payload.assignments??loaded.assignments);
+    if(action==='save-attendance'){
+     for(const {id,role} of affectedAssignments(loaded.attendance,attendance,assignments)) assignments[id][role]=unassignedValue;
     }
-    Object.assign(record,{attendance,assignments,attendanceRegistered:true});
-   }else{
-    record.assignments=structuredClone(payload.assignments);
-    draftByDate.delete(payload.date);
+    const sheetAssignments=Object.fromEntries(Object.entries(assignments).map(([id,{main,sub}])=>[
+     id,{main:isUnassigned(main)?'ーー':main,sub:isUnassigned(sub)?'ーー':sub}
+    ]));
+    const result=await meetingConnection.request('save',{date:payload.date,revision:payload.revision,attendance,assignments:sheetAssignments});
+    if(action==='save') draftByDate.delete(payload.date);
+    else {
+     const checkpoint=draftByDate.get(payload.date);
+     if(checkpoint?.revision===payload.revision){
+      const adjusted=structuredClone(checkpoint.assignments);
+      for(const {id,role} of affectedAssignments(loaded.attendance,attendance,adjusted)) adjusted[id][role]=unassignedValue;
+      draftByDate.set(payload.date,{...checkpoint,revision:result.revision,assignments:adjusted});
+     }
+    }
+    Object.assign(loaded,{attendance,assignments,revision:result.revision});
+    persistDate(payload.date);
+    return result;
    }
-   record.revision++;
-   persistDate(payload.date);
-   return {revision:record.revision,assignments:structuredClone(record.assignments)};
+   const result=await meetingConnection.request(action,payload);
+   if(action!=='load')return result;
+   const normalized={...result,attendanceRegistered:result.attendance.some(list=>list.length>0)};
+   if(payload.scope!=='progress') records[payload.date]=normalized;
+   return normalized;
+  } finally {
+   session=Boolean(meetingConnection.registration());
   }
-  if(action==='completion'){
-   record.completion[payload.id]=Boolean(payload.checked);
-   return {checked:record.completion[payload.id]};
-  }
-  if(action==='text'){
-   const note=record.handover.find(item=>item.id===payload.id);
-   const previous=note?note.text:(record.notes[payload.id]??'');
-   if(previous!==payload.previous)throw new Error('本文を読み直してください。');
-   if(note)note.text=payload.text;
-   else record.notes[payload.id]=payload.text;
-   return {text:payload.text};
-  }
-  throw new Error('デモに対応する操作がありません。');
  }
- function renderSignIn(){main.textContent='デモデータを読み込めませんでした。';}
+ function renderSignIn(){
+  main.innerHTML='<p>ミーティングシートの利用にはGoogleログインが必要です。</p><a class="mh-action" href="'+meetingConnection.url+'" target="_blank" rel="noopener">担当割りアプリでGoogleログイン</a>';
+ }
  let busy=false;
  let revision=null;
  let savedInput='';
@@ -1762,6 +1778,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   render();
   try {
     if(businessSchedule?.today!==availableDates()[0])await loadBusinessSchedule();
+    await draftsReady;
   } catch(error) {showError(error);return;}
   root.dataset.day=date>availableDates()[0]?'tomorrow':'today';
   const allowed = businessSchedule.tasks[date];
@@ -1773,7 +1790,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
       data.front=result.front;
     }
     tasks.forEach(task=>{
-      const label=result.labels[task.id];
+      const label=result.labels[task.id]||task.name;
       task.name=task.id.startsWith('floor-')?label+' '+task.group:label;
     });
     units=makeUnits();
@@ -1783,6 +1800,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
     target=null;
     activeShift=0;
     if(intent==='view'){
+      state.followToday=date===meetingConnection.today();
       state.saved={date,assignments:structuredClone(state.draft)};
       nextProgressAt=Date.now()+progressInterval;
     }
@@ -1874,6 +1892,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
  }
  async function refreshAssignmentList(){
   if(!canRefreshProgress())return;
+  if(state.followToday&&state.date!==meetingConnection.today()){void connect(meetingConnection.today(),'view');return;}
   if(Date.now()<nextProgressAt){scheduleProgressRead();return;}
   nextProgressAt=Date.now()+progressInterval;
   const current=state;
@@ -1985,17 +2004,16 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
     <div class="aw-board-floors">${units.filter(u=>u.items.length>1).map(u=>section(u.name,u.items,true)).join('')}</div></div>`;
  }
  const tokyoDate=new Intl.DateTimeFormat('ja-JP',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'});
- function availableDates(){return demoDates.slice(1);}
+ function availableDates(){return [meetingConnection.today()];}
  let businessSchedule=null;
  let scheduleRequest=null;
  function loadBusinessSchedule(){
-  if(!scheduleRequest) scheduleRequest=request('schedule',{}).then(schedule=>{businessSchedule=schedule;})
+  if(!scheduleRequest) scheduleRequest=request('schedule',{}).then(schedule=>{businessSchedule=schedule;today=schedule.today;})
     .finally(()=>{scheduleRequest=null;});
   return scheduleRequest;
  }
  function renderStart(){
   if(businessSchedule?.today!==availableDates()[0]){
-    if(scheduleRequest)return;
     main.innerHTML='<p role="status">営業日を確認しています…</p>';
     loadBusinessSchedule().then(()=>{if(state.view==='start')render();}).catch(error=>{
       if(!session){renderSignIn();return;}
@@ -2018,7 +2036,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
     const display=new Intl.DateTimeFormat('ja-JP',{timeZone:'Asia/Tokyo',month:'numeric',day:'numeric',weekday:'short'}).format(new Date(date+'T12:00:00+09:00'));
     return `<button type="button" data-start="${date}" data-start-day="${day}" data-intent="${intent}" aria-label="${title}、${label} ${date.replaceAll('-','/')}" ${intent!=='view'&&mode==='closed'?'disabled':''}><strong>${label}</strong><span>${display}</span>${note?`<small>${note}</small>`:''}</button>`;
   }).join('')}</div></section>`;
-  const entry=currentEntry==='attendance'?section('attendance','出勤者',days):section('assign','担当割り',assign);
+  const entry=currentEntry==='attendance'?section('attendance','出勤者',assign):section('assign','担当割り',assign);
   const saved=state.savedPickerDate;
   const isAttendance=currentEntry==='attendance';
   const message=saved?`<div class="aw-actions aw-picker-result"><span class="aw-attendance-status" role="status">${saved===schedule.today?'本日':'明日'}の${isAttendance?'出勤者':'担当割り'}を保存しました</span>
@@ -2287,6 +2305,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   draftsReady,
   open(intent,shortcut,requestedDate,requestedIntent){
    if(busy)return;
+   today=meetingConnection.today();
    if(intent==='view'){
     if(currentEntry!=='view'){rememberView();currentEntry='view';}
     connect(requestedDate||today,'view');
@@ -2324,18 +2343,49 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
     confirmDiscard('入力中の変更を破棄して、今日の入力画面を開きますか？',proceed);
    }else proceed();
   },
-  saveHomeHandover(id,text,previous){
-   return request('text',{date:today,id,text,previous});
+  async saveHomeHandover(id,text,previous,date){
+   if(homeRecord?.date!==date||date!==meetingConnection.today()) throw new Error('本日の申し送りを読み直してください。');
+   const result=await request('text',{date,id,text,previous});
+   const note=homeRecord?.date===date&&homeRecord.data.handover.find(note=>note.id===id);
+   if(note)note.text=result.text;
+   return result;
+  },
+  async refreshHome(){
+   const date=meetingConnection.today();
+   if(homeRequest?.date===date)return homeRequest.promise;
+   const work={date};
+   homeRequest=work;
+   work.promise=(async()=>{
+    try {
+    await loadBusinessSchedule();
+    const data=await request('load',{date,scope:'progress'});
+    if(date!==meetingConnection.today()||homeRequest!==work)return;
+    homeRecord={date,data};
+    homeError='';
+    } catch(error) {
+    if(homeRequest!==work)return;
+    if(!session)homeRecord=undefined;
+    homeError=error.message || 'ミーティングシートを読み込めませんでした。';
+    } finally {
+     if(homeRequest===work)homeRequest=undefined;
+    }
+   })();
+   return work.promise;
   },
   homeData(){
-   const {attendance,handover,completion,labels}=records[today];
-   const allowed=demoSchedule.tasks[today];
+   const homeDate=meetingConnection.today();
+   const {attendance,handover,completion,labels}=(homeRecord?.date===homeDate?homeRecord.data:null)??{
+    attendance:emptyAttendance(),handover:[],completion:{},labels:{}
+   };
+   const allowed=businessSchedule?.tasks[homeDate];
    const tracked=allTasks.filter(({id})=>Object.hasOwn(completion,id)&&(!allowed||allowed.includes(id)));
    const remaining=tracked.filter(({id})=>!completion[id]).map(({id,group,name})=>{
     const label=labels[id];
     return !label?name:id.startsWith('floor-')?label+' '+group:label;
    });
    return {
+    error:homeError,
+    date:homeDate,
     attendance:shifts.map((label,index)=>[label,attendance[index].join('、')]),
     handover:handover.map(({id,text})=>({id,text})),
     completion:{done:tracked.length-remaining.length,total:tracked.length,remaining}
@@ -2915,13 +2965,15 @@ function createRoomInspection(root, openInspection) {
       input.focus();
     });
     cancel.addEventListener('click', closeEditor);
+    let editingDate;
+    edit.addEventListener('click',()=>{editingDate=meetingConnection.today();});
     form.addEventListener('submit', async event => {
       event.preventDefault();
       if (save.disabled) return;
       save.disabled = cancel.disabled = input.readOnly = true;
       alert.textContent = '';
       try {
-        const result = await serviceWorkflow.saveHomeHandover(id, input.value, previous);
+        const result = await serviceWorkflow.saveHomeHandover(id, input.value, previous, editingDate);
         refresh(result.text);
         closeEditor();
       } catch (error) {
@@ -2936,8 +2988,31 @@ function createRoomInspection(root, openInspection) {
     return refresh;
   }
 
+  const homePage=hub.querySelector('.mh-home');
+  const meetingNotice=document.createElement('div');
+  meetingNotice.hidden=true;
+  meetingNotice.style.cssText='margin:8px 16px';
+  meetingNotice.setAttribute('role','status');
+  homePage.querySelector('.mh-date-band').after(meetingNotice);
+  async function refreshMeetingHome() {
+    await serviceWorkflow.refreshHome();
+    if(!homePage.hidden && !hub.querySelector('dialog[open]'))renderHome();
+  }
+
   function renderHome() {
     const data = serviceWorkflow.homeData();
+    setHubDate(homePage.querySelector('.mh-target-date'), data.date);
+    meetingNotice.replaceChildren(document.createTextNode(data.error || ''));
+    meetingNotice.hidden=!data.error;
+    if(data.error&&!meetingConnection.registration()){
+      const link=document.createElement('a');
+      link.href=meetingConnection.url;
+      link.target='_blank';
+      link.rel='noopener';
+      link.textContent='担当割りアプリを開く';
+      meetingNotice.append(' ',link);
+    }
+    for(const [id,update] of handoverRows) if(!data.handover.some(note=>note.id===id)) update('');
     const attendance = data.attendance.map(([label, names]) => {
       const row = document.createElement('div');
       const term = document.createElement('dt');
@@ -2990,6 +3065,7 @@ function createRoomInspection(root, openInspection) {
     if (name === 'home') {
       hub.querySelector('[data-home-remaining]').open = false;
       renderHome();
+      void refreshMeetingHome();
     }
     hub.querySelector('.mh-main').scrollTop = 0;
     for (const button of nav) {
@@ -3008,9 +3084,20 @@ function createRoomInspection(root, openInspection) {
     }
   });
   renderHome();
-  void serviceWorkflow.draftsReady.then(()=>{
-    if(!hub.querySelector('.mh-home').hidden)renderHome();
+  void refreshMeetingHome();
+  window.addEventListener('storage', event=>{
+    if(event.key!==meetingConnection.registrationKey)return;
+    if(!homePage.hidden) void refreshMeetingHome();
+    else if(!hub.querySelector('.mh-service-screen').hidden && !hub.querySelector('dialog[open]')){
+      const active=nav.find(button=>button.getAttribute('aria-current')==='page');
+      if(active)openScreen(active.dataset.go);
+    }
   });
+  window.setInterval(()=>{
+    if(!document.hidden&&!homePage.hidden&&!hub.querySelector('dialog[open]')&&(
+      homePage.querySelector('.mh-target-date').dateTime!==meetingConnection.today() ||
+      (!meetingNotice.hidden&&meetingConnection.registration()))) void refreshMeetingHome();
+  },15000);
 })();
 </script>
 
