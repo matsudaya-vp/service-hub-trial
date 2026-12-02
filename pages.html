@@ -2355,7 +2355,7 @@ function createRoomInspection(root, openInspection) {
   let writeTail = Promise.resolve();
   const pendingChecks = new Map();
   const canSelectPost = room => room.checks?.length === 4 && room.checks.every((checked, index) =>
-    checked === true && pendingChecks.get(room.number + ':' + index)?.value !== false);
+    pendingChecks.get(room.number + ':' + index)?.value ?? checked);
 
   const mapLayout = [
     [601, 602, 603, null, 605, null, null],
@@ -2550,13 +2550,13 @@ function createRoomInspection(root, openInspection) {
     return pendingLoad;
   }
 
-  function saveRoom(room, field, value) {
-    const operation = writeTail.then(() => persistRoom(room, field, value));
+  function saveRoom(room, field, value, pending) {
+    const operation = writeTail.then(() => pending?.covered ? true : persistRoom(room, field, value, pending));
     writeTail = operation.catch(() => false);
     return operation;
   }
 
-  async function persistRoom(room, field, value) {
+  async function persistRoom(room, field, value, pending) {
     if (pendingLoad) await pendingLoad;
     if (!ready) return false;
     busy = true;
@@ -2566,7 +2566,8 @@ function createRoomInspection(root, openInspection) {
       const isCheck = field.startsWith('check');
       const index = isCheck ? Number(field.slice(5)) : null;
       const result = await run('saveServiceHubTrial', {room:room.number, field, value,
-        previous:isCheck ? room.checks[index] : room[field], version, date, compact:isCheck});
+        previous:isCheck ? room.checks[index] : room[field], version, date, compact:isCheck,
+        completeChecks:field === 'post' && pending?.size > 0});
       if (isCheck) {
         version = result.version;
         date = result.date;
@@ -2577,12 +2578,18 @@ function createRoomInspection(root, openInspection) {
       syncText.textContent = '保存しました。';
       return true;
     } catch (error) {
-      syncText.textContent = error?.message || '保存できませんでした。';
+      syncText.textContent = room.number + '号室 保存未確認。' + (error?.message || '保存できませんでした。');
       noteEditor.querySelector('[data-room-note-error]').textContent = syncText.textContent;
       if (!field.startsWith('check')) showFloor(activeFloor, selected.number);
       return false;
     } finally {
       busy = false;
+      if (field === 'post' && pending?.size) {
+        for (const [key, item] of pending) {
+          if (pendingChecks.get(key) === item) pendingChecks.delete(key);
+        }
+        if (selected === room) selectRoom(room);
+      }
     }
   }
 
@@ -2653,9 +2660,9 @@ function createRoomInspection(root, openInspection) {
       pendingChecks.set(key, pending);
       details.querySelector('[data-field="post"]').disabled = !canSelectPost(room);
       try {
-        await saveRoom(room, 'check' + index, pending.value);
+        await saveRoom(room, 'check' + index, pending.value, pending);
       } finally {
-        if (pendingChecks.get(key) === pending) {
+        if (!pending.covered && pendingChecks.get(key) === pending) {
           pendingChecks.delete(key);
           const checkbox = details.querySelector('[data-check="' + index + '"]');
           if (selected === room && checkbox) checkbox.checked = !!room.checks?.[index];
@@ -2683,8 +2690,9 @@ function createRoomInspection(root, openInspection) {
     }
   });
   details.addEventListener('click', event => {
-    if (!ready || busy || pendingLoad) return;
+    if (!ready || pendingLoad) return;
     if (event.target.closest('[data-note-edit]')) {
+      if (busy) return;
       noteEditor.querySelector('[data-room-note-error]').textContent = '';
       noteEditor.querySelector('h3').textContent = selected.number + '号室の備考';
       noteInput.value = selected.note || '';
@@ -2712,7 +2720,18 @@ function createRoomInspection(root, openInspection) {
       return;
     }
     picker.close();
-    await saveRoom(room, field, button.dataset.option);
+    const batch = new Map();
+    if (field === 'post') {
+      for (let index = 0; index < 4; index++) {
+        const key = room.number + ':' + index;
+        const pending = pendingChecks.get(key);
+        if (pending?.value === true && !pending.covered) {
+          pending.covered = true;
+          batch.set(key, pending);
+        }
+      }
+    }
+    await saveRoom(room, field, button.dataset.option, batch);
     details.querySelector(`[data-field="${editingField}"]`)?.focus();
   });
   showFloor('1', '105');
