@@ -155,6 +155,7 @@
     border-radius: 6px; background: var(--soft); color: var(--ink); font-size: 14px; white-space: nowrap;
   }
   #matsudaya-service-hub .mh-weather-item b { font-weight: 700; }
+  #matsudaya-service-hub a.mh-weather-item { color: inherit; text-decoration: none; }
   #matsudaya-service-hub .mh-weather svg { width: 16px; height: 16px; color: var(--primary); }
   #matsudaya-service-hub .mh-home-body {
     --mh-home-extra: 3px;
@@ -1102,8 +1103,8 @@
         <div class="mh-date-heading"><h1 class="mh-page-name"></h1><div class="mh-calendar-date"><time class="mh-target-date"></time><span class="mh-muted" data-mh-rokuyo hidden></span></div></div>
         <div class="mh-weather" aria-label="山口県中部の天気予報">
           <span class="mh-weather-place">山口県中部の天気</span>
-          <span class="mh-weather-item"><b>今日</b><span data-weather-day="0">取得中</span></span>
-          <span class="mh-weather-item"><b>明日</b><span data-weather-day="1">取得中</span></span>
+          <a class="mh-weather-item" href="https://www.jma.go.jp/bosai/forecast/#area_type=offices&amp;area_code=350000" target="_blank" rel="noopener noreferrer"><b>今日</b><span data-weather-day="0" aria-hidden="true">…</span></a>
+          <a class="mh-weather-item" href="https://www.jma.go.jp/bosai/forecast/#area_type=offices&amp;area_code=350000" target="_blank" rel="noopener noreferrer"><b>明日</b><span data-weather-day="1" aria-hidden="true">…</span></a>
         </div>
       </div>
     </template>
@@ -1398,7 +1399,13 @@ function renderHubForecast(root) {
   for (const item of root.querySelectorAll('[data-weather-day]')) {
     const date = hubWeatherDay.format(new Date(now.getTime()+Number(item.dataset.weatherDay)*86400000));
     const text = hubForecast?.get(date);
-    item.textContent = text || (hubForecast || hubForecastError ? '取得できません' : '取得中');
+    const primary = text?.match(/晴れ|晴|くもり|曇り|曇|雨|雪/)?.[0];
+    const icon = ({晴れ:'☀️',晴:'☀️',くもり:'☁️',曇り:'☁️',曇:'☁️',雨:'☔',雪:'❄️'})[primary];
+    const label = text || (hubForecast || hubForecastError ? '取得できません' : '取得中');
+    const link = item.closest('a');
+    item.textContent = icon || (text ? 'ℹ️' : hubForecast || hubForecastError ? '—' : '…');
+    link.title = label;
+    link.setAttribute('aria-label', link.querySelector('b').textContent + 'の天気 ' + label + '。気象庁の予報を開く');
   }
 }
 async function loadHubForecast() {
