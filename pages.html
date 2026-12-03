@@ -6,7 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>松田屋ホテル 業務統合アプリ・館内試用版</title>
 <style>body { margin: 0; }
-    #hub-shift-table {position:relative;overflow:auto;max-height:calc(100dvh - 180px);border:1px solid #d3ded5}
+    #hub-shift-table {position:relative;overflow:auto;max-height:calc(100dvh - 126px);border:1px solid #d3ded5}
     #hub-shift-table table {table-layout:fixed;border-collapse:separate;border-spacing:0;width:var(--shift-grid-width);background:#fff;font-size:13px;color:#111}
     #hub-shift-table col {width:54px}
     #hub-shift-table col.shift-name {width:104px}
@@ -16,9 +16,8 @@
     #hub-shift-table thead {position:sticky;top:0;z-index:2}
     #hub-shift-table th {font-weight:500}
     #hub-shift-table .shift-fixed {position:sticky;left:0;z-index:1;border-inline-end:3px solid #999}
-    #hub-shift-controls {display:flex;gap:10px;flex-wrap:wrap;margin-block:12px}
-    #hub-shift-controls > * {min-height:44px;font:inherit}
     #hub-shift-tabs {display:flex;gap:6px;overflow-x:auto;padding-block:6px}
+    #matsudaya-service-hub [data-shift-status]:not(:empty) {padding-block:4px}
     #hub-shift-tabs button {flex:none;min-height:44px}
     #hub-shift-tabs button[aria-pressed="true"] {background:#244a68;color:#fff}
   </style>
@@ -1212,11 +1211,6 @@
     <section class="mh-screen" data-screen="shifts" aria-label="シフト表" hidden>
       <header class="mh-date-band" data-mh-page="シフト表"></header>
       <div id="hub-shift-tabs" role="group" aria-label="シートタブ"></div>
-      <div id="hub-shift-controls">
-        <strong data-shift-label></strong>
-        <button type="button" class="mh-action" data-shift-today hidden>今日へ</button>
-        <button type="button" class="mh-action" data-shift-refresh>更新</button>
-      </div>
       <p role="status" data-shift-status></p>
       <div id="hub-shift-table" tabindex="0" aria-label="月間シフト表"></div>
     </section>
@@ -3289,7 +3283,6 @@ function createRoomInspection(root, openInspection) {
 
   const shiftScreen=hub.querySelector('[data-screen="shifts"]');
   const shiftTabs=shiftScreen.querySelector('#hub-shift-tabs');
-  const shiftToday=shiftScreen.querySelector('[data-shift-today]');
   const shiftStatus=shiftScreen.querySelector('[data-shift-status]');
   const shiftTable=shiftScreen.querySelector('#hub-shift-table');
   let shiftRequest=0;
@@ -3300,17 +3293,13 @@ function createRoomInspection(root, openInspection) {
   function rememberShiftPosition(){
     if(activeSheet!==null&&shiftTable.firstElementChild)shiftPositions.set(activeSheet,[shiftTable.scrollLeft,shiftTable.scrollTop]);
   }
-  function scrollToToday(){
-    const cell=shiftTable.querySelector('[aria-current="date"]');
-    if(cell)shiftTable.scrollLeft=cell.offsetLeft-(shiftTable.querySelector('.shift-fixed')?.offsetWidth||0);
-  }
   async function loadShiftSchedule(id){
     const request=++shiftRequest;
     rememberShiftPosition();
     const cached=shiftCache.get(id);
     if(id!==activeSheet){
       if(cached)renderShiftSchedule(cached);
-      else {activeSheet=null;shiftTable.replaceChildren();shiftToday.hidden=true;shiftScreen.querySelector('[data-shift-label]').textContent='';}
+      else {activeSheet=null;shiftTable.replaceChildren();}
     }
     shiftStatus.textContent=shiftTable.firstElementChild?'最新版を確認しています…':'シフト表を読み込んでいます…';
     try {
@@ -3333,8 +3322,6 @@ function createRoomInspection(root, openInspection) {
       activeSheet=result.sheet?.id ?? null;
       const name=result.months.find(item=>item.id===activeSheet)?.name||'';
       const monthTab=/^[0-9]{2}'[0-9]{1,2}(月|s)$/.test(name);
-      shiftScreen.querySelector('[data-shift-label]').textContent=name;
-      shiftToday.hidden=!monthTab;
       const focusedTab=shiftTabs.contains(document.activeElement);
       shiftTabs.replaceChildren(...result.months.map(item=>{
         const button=document.createElement('button');
@@ -3397,21 +3384,6 @@ function createRoomInspection(root, openInspection) {
       shiftTable.scrollLeft=left;
       shiftTable.scrollTop=top;
   }
-  shiftScreen.querySelector('[data-shift-refresh]').addEventListener('click',()=>void loadShiftSchedule(activeSheet));
-  shiftToday.addEventListener('click', async ()=>{
-    if(!shiftTable.querySelector('[aria-current="date"]')){
-      const date=meetingConnection.today();
-      const name=shiftScreen.querySelector('[data-shift-label]').textContent;
-      const target=date.slice(2,4)+"'"+Number(date.slice(5,7))+(name.endsWith('s')?'s':'月');
-      const button=[...shiftTabs.children].find(item=>item.textContent===target);
-      if(button){
-        await loadShiftSchedule(Number(button.dataset.sheetId));
-      } else {
-        await loadShiftSchedule(null);
-      }
-    }
-    scrollToToday();
-  });
   function openScreen(name, shortcut, requestedDate, requestedIntent) {
     const opensService = name === 'attendance' || name === 'assign' || name === 'progress';
     const opensRooms = name === 'rooms' || name === 'map';
