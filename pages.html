@@ -12,6 +12,7 @@
     #hub-shift-table col.shift-name {width:72px}
     #hub-shift-table th,#hub-shift-table td {height:24px;overflow-wrap:anywhere;text-align:center;padding:1px 3px;border-inline-end:1px solid #d3ded5;border-block-end:1px solid #d3ded5;background:#fff}
     #hub-shift-table :is(th,td):not([colspan]):not([rowspan]) {height:22px;line-height:18px;padding-block:1px}
+    #hub-shift-table tbody .shift-empty-row :is(th,td):not([colspan]):not([rowspan]) {height:2.2px;line-height:0;padding-block:0}
     #hub-shift-table [colspan] {white-space:normal;overflow-wrap:anywhere;font-size:11px}
     #hub-shift-table [aria-current="date"] {box-shadow:inset 0 0 0 2px #2463b1}
     #hub-shift-table thead {position:sticky;top:0;z-index:2}
@@ -3371,6 +3372,9 @@ function createRoomInspection(root, openInspection) {
       }
       visibleRows.forEach(index=>{
         const tr=(index<frozenRows?head:body).insertRow();
+        if(index>=frozenRows && visibleColumns.every(col=>!mergedCells.has(index+':'+col) && !String(rows[index][col] ?? '').trim())) {
+          tr.className='shift-empty-row';
+        }
         visibleColumns.forEach(col=>{
           const merge=mergedCells.get(index+':'+col);
           if(merge===null)return;
