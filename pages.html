@@ -6,12 +6,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>松田屋ホテル 業務統合アプリ・館内試用版</title>
 <style>body { margin: 0; }
-    #hub-shift-table {overflow:auto;max-height:calc(100dvh - 180px);border:1px solid var(--line)}
-    #hub-shift-table table {border-collapse:separate;border-spacing:0;min-width:100%;background:var(--paper)}
-    #hub-shift-table th,#hub-shift-table td {white-space:nowrap;text-align:center;padding:8px;border-inline-end:1px solid var(--line);border-block-end:1px solid var(--line)}
+    #hub-shift-table {position:relative;overflow:auto;max-height:calc(100dvh - 180px);border:1px solid #333}
+    #hub-shift-table table {table-layout:fixed;border-collapse:separate;border-spacing:0;width:max(100%,var(--shift-grid-width));background:#fff;font-size:13px;color:#111}
+    #hub-shift-table col.shift-name {width:72px}
+    #hub-shift-table th,#hub-shift-table td {height:24px;white-space:nowrap;text-align:center;padding:1px 3px;overflow:hidden;text-overflow:ellipsis;border-inline-end:1px solid #333;border-block-end:1px solid #333;background:#fff}
+    #hub-shift-table [colspan] {white-space:normal;overflow-wrap:anywhere;font-size:11px}
+    #hub-shift-table [aria-current="date"] {box-shadow:inset 0 0 0 2px #2463b1}
     #hub-shift-table thead {position:sticky;top:0;z-index:2}
-    #hub-shift-table th {background:var(--paper)}
-    #hub-shift-table tr > :first-child {position:sticky;left:0;text-align:left;z-index:1}
+    #hub-shift-table th {font-weight:500}
+    #hub-shift-table .shift-fixed {position:sticky;left:0;z-index:1;border-inline-end:3px solid #999}
     #hub-shift-controls {display:flex;gap:10px;flex-wrap:wrap;margin-block:12px}
     #hub-shift-controls > * {min-height:44px;font:inherit}
   </style>
@@ -3300,16 +3303,42 @@ function createRoomInspection(root, openInspection) {
       shiftStatus.textContent=result.sheet ? '' : '当月のシフト表がありません。表示する月を選んでください。';
       if(!result.sheet)return;
       const table=document.createElement('table');
+      const {rows,backgrounds,colors,merges=[]}=result.sheet;
+      const columnCount=rows[0].length;
+      table.style.setProperty('--shift-grid-width', (72+(columnCount-1)*33)+'px');
+      const cols=document.createElement('colgroup');
+      for(let col=0;col<columnCount;col++){
+        const node=document.createElement('col');
+        if(col===0||col===33)node.className='shift-name';
+        cols.append(node);
+      }
+      table.append(cols);
       const head=table.createTHead(), body=table.createTBody();
       const today=meetingConnection.today();
       const date=monthPicker.selectedOptions[0]?.textContent;
       const current=date===today.slice(2,4)+"'"+Number(today.slice(5,7))+'月';
-      result.sheet.rows.forEach((row,index)=>{
+      const mergedCells=new Map();
+      for(const [row,col,height,width] of merges){
+        if(row>=rows.length||col>=columnCount)continue;
+        const bottom=Math.min(row+height,rows.length,row<3?3:rows.length);
+        const right=Math.min(col+width,columnCount);
+        for(let y=row;y<bottom;y++)for(let x=col;x<right;x++){
+          mergedCells.set(y+':'+x,y===row&&x===col?[bottom-row,right-col]:null);
+        }
+      }
+      rows.forEach((row,index)=>{
         const tr=(index<3?head:body).insertRow();
         row.forEach((value,col)=>{
+          const merge=mergedCells.get(index+':'+col);
+          if(merge===null)return;
           const cell=document.createElement(index<3||col===0?'th':'td');
           cell.textContent=value;
-          if(index===0&&col>0&&current&&value===String(Number(today.slice(-2))))cell.setAttribute('aria-current','date');
+          if(col===0)cell.className='shift-fixed';
+          if(merge){cell.rowSpan=merge[0];cell.colSpan=merge[1];}
+          if(backgrounds?.[index]?.[col])cell.style.backgroundColor=backgrounds[index][col];
+          if(colors?.[index]?.[col])cell.style.color=colors[index][col];
+          if(value)cell.title=value;
+          if(index===0&&col>0&&col<=31&&current&&value===String(Number(today.slice(-2))))cell.setAttribute('aria-current','date');
           tr.append(cell);
         });
       });
