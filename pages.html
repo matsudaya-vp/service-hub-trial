@@ -1740,7 +1740,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
  const inputSnapshot=()=>JSON.stringify([state.attendance,state.draft]);
  function hasUncheckpointedInput(){
   const checkpoint=currentEntry==='assign'&&draftByDate.get(state.date);
-  return checkpoint?.revision===revision
+  return checkpoint && checkpoint.revision===revision
    ? JSON.stringify(state.draft)!==JSON.stringify(checkpoint.assignments)
    : inputSnapshot()!==savedInput;
  }
@@ -1807,7 +1807,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
     }
     savedInput=inputSnapshot();
     const checkpoint=result.attendanceRegistered&&(intent==='assign'||intent==='edit')?draftByDate.get(date):null;
-    if(checkpoint?.revision===revision&&checkpoint.step<units.length){
+    if(checkpoint && checkpoint.revision===revision&&checkpoint.step<units.length){
       Object.assign(state,{step:checkpoint.step,view:checkpoint.view,directReview:checkpoint.directReview,draft:structuredClone(checkpoint.assignments)});
     }
     busy=false;
