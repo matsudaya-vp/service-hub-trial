@@ -13,6 +13,7 @@
     #hub-shift-table th,#hub-shift-table td {height:24px;overflow-wrap:anywhere;text-align:center;padding:1px 3px;border-inline-end:1px solid #d3ded5;border-block-end:1px solid #d3ded5;background:#fff}
     #hub-shift-table :is(th,td):not([colspan]):not([rowspan]) {height:22px;line-height:18px;padding-block:1px}
     #hub-shift-table tbody .shift-empty-row :is(th,td):not([colspan]):not([rowspan]) {height:2.2px;line-height:0;padding-block:0}
+    #hub-shift-table .shift-empty-column {padding-inline:0}
     #hub-shift-table [colspan] {white-space:normal;overflow-wrap:anywhere;font-size:11px}
     #hub-shift-table [aria-current="date"] {box-shadow:inset 0 0 0 2px #2463b1}
     #hub-shift-table thead {position:sticky;top:0;z-index:2}
@@ -3348,12 +3349,14 @@ function createRoomInspection(root, openInspection) {
         visibleRows=rows.map((_,i)=>i),visibleColumns=(rows[0]||[]).map((_,i)=>i)}=result.sheet;
       const fixedColumn=visibleColumns.find(col=>col<frozenColumns);
       const isNameColumn=col=>col===fixedColumn||(monthTab&&col===33);
-      const width=visibleColumns.reduce((total,col)=>total+(isNameColumn(col)?72:44),0);
+      const emptyColumns=new Set(visibleColumns.filter(col=>!isNameColumn(col) && visibleRows.every(row=>!String(rows[row][col] ?? '').trim()) && !merges.some(([row,start,height,width])=>visibleRows.some(y=>y>=row&&y<row+height) && String(rows[row][start] ?? '').trim() && visibleColumns.filter(x=>x>=start&&x<start+width).every(x=>x===col))));
+      const width=visibleColumns.reduce((total,col)=>total+(isNameColumn(col)?72:emptyColumns.has(col)?4.4:44),0);
       table.style.setProperty('--shift-grid-width', width+'px');
       const cols=document.createElement('colgroup');
       for(const col of visibleColumns){
         const node=document.createElement('col');
         if(isNameColumn(col))node.className='shift-name';
+        if(emptyColumns.has(col))node.style.width='4.4px';
         cols.append(node);
       }
       table.append(cols);
@@ -3382,6 +3385,7 @@ function createRoomInspection(root, openInspection) {
           const cell=document.createElement(index<frozenRows||col===fixedColumn?'th':'td');
           cell.textContent=value;
           if(col===fixedColumn)cell.className='shift-fixed';
+          if(emptyColumns.has(col)&&(!merge||merge.width===1))cell.classList.add('shift-empty-column');
           if(merge){cell.rowSpan=merge.height;cell.colSpan=merge.width;}
           if(backgrounds?.[merge?.row??index]?.[merge?.col??col])cell.style.backgroundColor=backgrounds[merge?.row??index][merge?.col??col];
           if(colors?.[merge?.row??index]?.[merge?.col??col])cell.style.color=colors[merge?.row??index][merge?.col??col];
