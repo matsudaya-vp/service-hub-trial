@@ -8,10 +8,10 @@
 <style>body { margin: 0; }
     #hub-shift-table {position:relative;overflow:auto;max-height:calc(100dvh - 126px);border:1px solid #d3ded5}
     #hub-shift-table table {table-layout:fixed;border-collapse:separate;border-spacing:0;width:var(--shift-grid-width);background:#fff;font-size:13px;color:#111}
-    #hub-shift-table col {width:54px}
+    #hub-shift-table col {width:44px}
     #hub-shift-table col.shift-name {width:72px}
     #hub-shift-table th,#hub-shift-table td {height:24px;overflow-wrap:anywhere;text-align:center;padding:1px 3px;border-inline-end:1px solid #d3ded5;border-block-end:1px solid #d3ded5;background:#fff}
-    #hub-shift-table tbody :is(th,td):not([colspan]):not([rowspan]) {height:22px;line-height:18px}
+    #hub-shift-table tbody :is(th,td):not([colspan]):not([rowspan]) {height:22px;line-height:18px;padding-block:1px}
     #hub-shift-table [colspan] {white-space:normal;overflow-wrap:anywhere;font-size:11px}
     #hub-shift-table [aria-current="date"] {box-shadow:inset 0 0 0 2px #2463b1}
     #hub-shift-table thead {position:sticky;top:0;z-index:2}
@@ -19,9 +19,11 @@
     #hub-shift-table tbody .shift-fixed {text-align:left;padding-inline:8px}
     #hub-shift-table .shift-current {box-shadow:inset 1px 0 #2463b1,inset -1px 0 #2463b1}
     #hub-shift-table .shift-fixed {position:sticky;left:0;z-index:1;border-inline-end:1px solid #999}
-    #hub-shift-tabs {display:flex;gap:6px;overflow-x:auto;padding-block:6px}
+    #matsudaya-service-hub [data-screen="shifts"] .mh-date-band-main {padding:5px 12px 5px var(--mh-date-gutter);gap:4px 12px}
+    #hub-shift-tabs {display:flex;gap:4px;max-width:100%;overflow-x:auto;padding:2px}
+    #hub-shift-table {margin-top:6px}
     #matsudaya-service-hub [data-shift-status]:not(:empty) {padding-block:4px}
-    #hub-shift-tabs button {flex:none;min-height:44px}
+    #matsudaya-service-hub #hub-shift-tabs button {flex:none;min-height:44px;padding-inline:8px;padding-block:4px}
     #hub-shift-tabs button[aria-pressed="true"] {background:#244a68;color:#fff}
   </style>
 </head>
@@ -3286,6 +3288,7 @@ function createRoomInspection(root, openInspection) {
 
   const shiftScreen=hub.querySelector('[data-screen="shifts"]');
   const shiftTabs=shiftScreen.querySelector('#hub-shift-tabs');
+  shiftScreen.querySelector('.mh-date-band-main .mh-weather').replaceWith(shiftTabs);
   const shiftStatus=shiftScreen.querySelector('[data-shift-status]');
   const shiftTable=shiftScreen.querySelector('#hub-shift-table');
   let shiftRequest=0;
@@ -3344,7 +3347,7 @@ function createRoomInspection(root, openInspection) {
         visibleRows=rows.map((_,i)=>i),visibleColumns=(rows[0]||[]).map((_,i)=>i)}=result.sheet;
       const fixedColumn=visibleColumns.find(col=>col<frozenColumns);
       const isNameColumn=col=>col===fixedColumn||(monthTab&&col===33);
-      const width=visibleColumns.reduce((total,col)=>total+(isNameColumn(col)?72:54),0);
+      const width=visibleColumns.reduce((total,col)=>total+(isNameColumn(col)?72:44),0);
       table.style.setProperty('--shift-grid-width', width+'px');
       const cols=document.createElement('colgroup');
       for(const col of visibleColumns){
