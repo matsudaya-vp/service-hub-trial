@@ -2521,8 +2521,15 @@ function createRoomInspection(root, openInspection) {
     return '<span class="msd-missing">未登録</span>';
   };
 
+  function guestDisplayName(name) {
+    const value = String(name ?? '').trim();
+    if (!value) return '';
+    const roomLabel = /^(予備(?:部屋)?|緊急時用)\s*様?$/.exec(value);
+    return roomLabel ? roomLabel[1] : value + ' 様';
+  }
+
   function roomRow(room, selectedRoom) {
-    const guest = room.guestName ? `${room.guestName} 様` : '';
+    const guest = guestDisplayName(room.guestName);
     const venue = String(room.venue ?? '').trim();
     const label = `${room.number}号室、${stateLabels[roomState(room)]}${room.early ? '、アーリー' : ''}${guest ? '、' + guest : ''}${room.guests ? '、人数 ' + room.guests : ''}、担当 ${room.assignee || '未登録'}${venue ? '、会場 ' + venue : ''}、事前点検 ${room.pre || '未登録'}、出発後確認 ${room.post || '未登録'}`;
     return `<li><button type="button" class="msd-row cursor-interaction" data-room="${room.number}" aria-label="${safe(label)}" aria-pressed="${room.number === selectedRoom}">
@@ -2546,7 +2553,7 @@ function createRoomInspection(root, openInspection) {
     return `<div class="msd-detail-head"><h3>${room.number}号室${earlyMark(room)}</h3><div class="msd-detail-actions">${stayControls}</div></div>
       <p class="msd-room-meta"><span>担当 <strong>${safe(room.assignee || '—')}</strong></span>${venue ? `<span>会場 <strong>${safe(venue)}</strong></span>` : ''}${administratorView ? statusLabel(room) : ''}</p>
       <div class="msd-guest-info"><dl>
-        <div><dt class="msd-meta">芳名</dt><dd class="msd-guest-name">${room.guestName ? safe(room.guestName) + ' 様' : '—'}</dd>
+        <div><dt class="msd-meta">芳名</dt><dd class="msd-guest-name">${safe(guestDisplayName(room.guestName)) || '—'}</dd>
           ${room.reading ? `<dd class="msd-meta">${safe(room.reading)}</dd>` : ''}</div>
         <div><dt class="msd-meta">人数</dt><dd class="msd-guest-count">${safe(room.guests || '—')}</dd></div>
       </dl></div>
