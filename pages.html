@@ -1786,6 +1786,11 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   tasks = allTasks.filter(task=>!allowed || allowed.includes(task.id));
   const scope=intent==='view'?'progress':monitor?undefined:'edit';
   return request('load',{date,scope}).then(result=>{
+    if ((intent==='assign'||intent==='edit') && !result.attendanceRegistered && root.closest('[data-screen]').hidden===false) {
+      busy=false;
+      openEntry('attendance','attendance',date);
+      return;
+    }
     if(intent!=='view'){
       data.people=result.people;
       data.front=result.front;
