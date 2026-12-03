@@ -8,8 +8,8 @@
 <style>body { margin: 0; }
     #hub-shift-table {position:relative;overflow:auto;max-height:calc(100dvh - 180px);border:1px solid #333}
     #hub-shift-table table {table-layout:fixed;border-collapse:separate;border-spacing:0;width:max(100%,var(--shift-grid-width));background:#fff;font-size:13px;color:#111}
-    #hub-shift-table col.shift-name {width:72px}
-    #hub-shift-table th,#hub-shift-table td {height:24px;white-space:nowrap;text-align:center;padding:1px 3px;overflow:hidden;text-overflow:ellipsis;border-inline-end:1px solid #333;border-block-end:1px solid #333;background:#fff}
+    #hub-shift-table col.shift-name {width:92px}
+    #hub-shift-table th,#hub-shift-table td {height:24px;overflow-wrap:anywhere;text-align:center;padding:1px 3px;border-inline-end:1px solid #333;border-block-end:1px solid #333;background:#fff}
     #hub-shift-table [colspan] {white-space:normal;overflow-wrap:anywhere;font-size:11px}
     #hub-shift-table [aria-current="date"] {box-shadow:inset 0 0 0 2px #2463b1}
     #hub-shift-table thead {position:sticky;top:0;z-index:2}
@@ -17,6 +17,9 @@
     #hub-shift-table .shift-fixed {position:sticky;left:0;z-index:1;border-inline-end:3px solid #999}
     #hub-shift-controls {display:flex;gap:10px;flex-wrap:wrap;margin-block:12px}
     #hub-shift-controls > * {min-height:44px;font:inherit}
+    #hub-shift-tabs {display:flex;gap:6px;overflow-x:auto;padding-block:6px}
+    #hub-shift-tabs button {flex:none;min-height:44px}
+    #hub-shift-tabs button[aria-pressed="true"] {background:#244a68;color:#fff}
   </style>
 </head>
 <body>
@@ -1207,9 +1210,10 @@
 
     <section class="mh-screen" data-screen="shifts" aria-label="シフト表" hidden>
       <header class="mh-date-band" data-mh-page="シフト表"></header>
+      <div id="hub-shift-tabs" role="group" aria-label="シートタブ"></div>
       <div id="hub-shift-controls">
-        <select aria-label="表示する月"></select>
-        <button type="button" class="mh-action" data-shift-today>今日へ</button>
+        <strong data-shift-label></strong>
+        <button type="button" class="mh-action" data-shift-today hidden>今日へ</button>
         <button type="button" class="mh-action" data-shift-refresh>更新</button>
       </div>
       <p role="status" data-shift-status></p>
@@ -3283,31 +3287,55 @@ function createRoomInspection(root, openInspection) {
   }
 
   const shiftScreen=hub.querySelector('[data-screen="shifts"]');
-  const monthPicker=shiftScreen.querySelector('select');
+  const shiftTabs=shiftScreen.querySelector('#hub-shift-tabs');
+  const shiftToday=shiftScreen.querySelector('[data-shift-today]');
   const shiftStatus=shiftScreen.querySelector('[data-shift-status]');
   const shiftTable=shiftScreen.querySelector('#hub-shift-table');
   let shiftRequest=0;
+  let activeSheet=null;
+  const shiftPositions=new Map();
+  function rememberShiftPosition(){
+    if(activeSheet!==null&&shiftTable.firstElementChild)shiftPositions.set(activeSheet,[shiftTable.scrollLeft,shiftTable.scrollTop]);
+  }
   function scrollToToday(){
     const cell=shiftTable.querySelector('[aria-current="date"]');
-    if(cell)shiftTable.scrollLeft=cell.offsetLeft-shiftTable.querySelector('th').offsetWidth;
+    if(cell)shiftTable.scrollLeft=cell.offsetLeft-(shiftTable.querySelector('.shift-fixed')?.offsetWidth||0);
   }
   async function loadShiftSchedule(id){
     const request=++shiftRequest;
+    rememberShiftPosition();
     shiftStatus.textContent='シフト表を読み込んでいます…';
     shiftTable.replaceChildren();
     try {
       const result=await pagesConnection.call('shiftSchedule',id);
       if(request!==shiftRequest)return;
-      monthPicker.replaceChildren(new Option('月を選択',''), ...result.months.map(month=>new Option(month.name,month.id)));
-      monthPicker.value=result.sheet?.id ?? '';
+      activeSheet=result.sheet?.id ?? null;
+      const name=result.months.find(item=>item.id===activeSheet)?.name||'';
+      const monthTab=/^[0-9]{2}'[0-9]{1,2}(月|s)$/.test(name);
+      shiftScreen.querySelector('[data-shift-label]').textContent=name;
+      shiftToday.hidden=!monthTab;
+      const focusedTab=shiftTabs.contains(document.activeElement);
+      shiftTabs.replaceChildren(...result.months.map(item=>{
+        const button=document.createElement('button');
+        button.type='button';
+        button.className='mh-action';
+        button.dataset.sheetId=item.id;
+        button.textContent=item.name;
+        button.setAttribute('aria-pressed',String(item.id===activeSheet));
+        button.addEventListener('click',()=>void loadShiftSchedule(item.id));
+        return button;
+      }));
+      if(focusedTab)shiftTabs.querySelector('[aria-pressed="true"]')?.focus({preventScroll:true});
       shiftStatus.textContent=result.sheet ? '' : '当月のシフト表がありません。表示する月を選んでください。';
       if(!result.sheet)return;
       const table=document.createElement('table');
-      const {rows,backgrounds,colors,merges=[]}=result.sheet;
-      const columnCount=rows[0].length;
-      table.style.setProperty('--shift-grid-width', (72+(columnCount-1)*33)+'px');
+      const {rows,backgrounds,colors,merges=[],frozenRows=3,frozenColumns=1,
+        visibleRows=rows.map((_,i)=>i),visibleColumns=rows[0].map((_,i)=>i)}=result.sheet;
+      const fixedColumn=visibleColumns.find(col=>col<frozenColumns);
+      const columnCount=visibleColumns.length;
+      table.style.setProperty('--shift-grid-width', (92+(columnCount-1)*48)+'px');
       const cols=document.createElement('colgroup');
-      for(let col=0;col<columnCount;col++){
+      for(const col of visibleColumns){
         const node=document.createElement('col');
         if(col===0||col===33)node.className='shift-name';
         cols.append(node);
@@ -3315,49 +3343,61 @@ function createRoomInspection(root, openInspection) {
       table.append(cols);
       const head=table.createTHead(), body=table.createTBody();
       const today=meetingConnection.today();
-      const date=monthPicker.selectedOptions[0]?.textContent;
-      const current=date===today.slice(2,4)+"'"+Number(today.slice(5,7))+'月';
+      const current=monthTab&&name.slice(0,-1)===today.slice(2,4)+"'"+Number(today.slice(5,7));
       const mergedCells=new Map();
       for(const [row,col,height,width] of merges){
-        if(row>=rows.length||col>=columnCount)continue;
-        const bottom=Math.min(row+height,rows.length,row<3?3:rows.length);
-        const right=Math.min(col+width,columnCount);
-        for(let y=row;y<bottom;y++)for(let x=col;x<right;x++){
-          mergedCells.set(y+':'+x,y===row&&x===col?[bottom-row,right-col]:null);
+        const bottom=Math.min(row+height,row<frozenRows?frozenRows:rows.length);
+        const ys=visibleRows.filter(y=>y>=row&&y<bottom);
+        const xs=visibleColumns.filter(x=>x>=col&&x<col+width);
+        for(const y of ys)for(const x of xs){
+          mergedCells.set(y+':'+x,y===ys[0]&&x===xs[0]?{height:ys.length,width:xs.length,row,col}:null);
         }
       }
-      rows.forEach((row,index)=>{
-        const tr=(index<3?head:body).insertRow();
-        row.forEach((value,col)=>{
+      visibleRows.forEach(index=>{
+        const tr=(index<frozenRows?head:body).insertRow();
+        visibleColumns.forEach(col=>{
           const merge=mergedCells.get(index+':'+col);
           if(merge===null)return;
-          const cell=document.createElement(index<3||col===0?'th':'td');
+          const value=rows[merge?.row??index][merge?.col??col];
+          const cell=document.createElement(index<frozenRows||col===fixedColumn?'th':'td');
           cell.textContent=value;
-          if(col===0)cell.className='shift-fixed';
-          if(merge){cell.rowSpan=merge[0];cell.colSpan=merge[1];}
-          if(backgrounds?.[index]?.[col])cell.style.backgroundColor=backgrounds[index][col];
-          if(colors?.[index]?.[col])cell.style.color=colors[index][col];
+          if(col===fixedColumn)cell.className='shift-fixed';
+          if(merge){cell.rowSpan=merge.height;cell.colSpan=merge.width;}
+          if(backgrounds?.[merge?.row??index]?.[merge?.col??col])cell.style.backgroundColor=backgrounds[merge?.row??index][merge?.col??col];
+          if(colors?.[merge?.row??index]?.[merge?.col??col])cell.style.color=colors[merge?.row??index][merge?.col??col];
           if(value)cell.title=value;
           if(index===0&&col>0&&col<=31&&current&&value===String(Number(today.slice(-2))))cell.setAttribute('aria-current','date');
           tr.append(cell);
         });
       });
       shiftTable.append(table);
+      const [left,top]=shiftPositions.get(activeSheet)||[0,0];
+      shiftTable.scrollLeft=left;
+      shiftTable.scrollTop=top;
     } catch(error){
       if(request===shiftRequest)shiftStatus.textContent=error.message;
     }
   }
-  monthPicker.addEventListener('change',()=>{if(monthPicker.value)void loadShiftSchedule(Number(monthPicker.value));});
-  shiftScreen.querySelector('[data-shift-refresh]').addEventListener('click',()=>void loadShiftSchedule(monthPicker.value?Number(monthPicker.value):null));
-  shiftScreen.querySelector('[data-shift-today]').addEventListener('click', async ()=>{
-    await loadShiftSchedule(null);
+  shiftScreen.querySelector('[data-shift-refresh]').addEventListener('click',()=>void loadShiftSchedule(activeSheet));
+  shiftToday.addEventListener('click', async ()=>{
+    if(!shiftTable.querySelector('[aria-current="date"]')){
+      const date=meetingConnection.today();
+      const name=shiftScreen.querySelector('[data-shift-label]').textContent;
+      const target=date.slice(2,4)+"'"+Number(date.slice(5,7))+(name.endsWith('s')?'s':'月');
+      const button=[...shiftTabs.children].find(item=>item.textContent===target);
+      if(button){
+        await loadShiftSchedule(Number(button.dataset.sheetId));
+      } else {
+        await loadShiftSchedule(null);
+      }
+    }
     scrollToToday();
   });
   function openScreen(name, shortcut, requestedDate, requestedIntent) {
     const opensService = name === 'attendance' || name === 'assign' || name === 'progress';
     const opensRooms = name === 'rooms' || name === 'map';
     for (const screen of screens) screen.hidden = screen.dataset.screen !== (opensService ? 'service' : opensRooms ? 'rooms' : name);
-    if (name === 'shifts') void loadShiftSchedule(null);
+    if (name === 'shifts') void loadShiftSchedule(activeSheet);
     if (opensRooms) roomInspection.showPage(name === 'map' ? 'map' : 'inspection');
     if (opensService) serviceWorkflow.open(name === 'progress' ? 'view' : name, shortcut, requestedDate, requestedIntent);
     if (name === 'home') {
