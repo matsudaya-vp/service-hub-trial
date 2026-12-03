@@ -1607,6 +1607,24 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
  let homeError='';
  let homeRecord;
  let homeRequest;
+ const progressCache=new Map();
+ const progressRequests=new Map();
+ function readProgress(date,reuse){
+  const identity=meetingConnection.registration()?.session;
+  const cached=progressCache.get(date);
+  if(identity&&reuse&&cached?.identity===identity&&Date.now()-cached.at<15000)return Promise.resolve(structuredClone(cached.data));
+  const running=progressRequests.get(date);
+  if(identity&&running?.identity===identity)return running.promise.then(data=>structuredClone(data));
+  const promise=meetingConnection.request('load',{date,scope:'progress'}).then(data=>{
+   if(identity&&progressRequests.get(date)?.promise===promise){
+    if(progressCache.size>=8)progressCache.delete(progressCache.keys().next().value);
+    progressCache.set(date,{identity,at:Date.now(),data});
+   }
+   return data;
+  }).finally(()=>{if(progressRequests.get(date)?.promise===promise)progressRequests.delete(date);});
+  progressRequests.set(date,{identity,promise});
+  return promise.then(data=>structuredClone(data));
+ }
  const draftByDate=new Map();
  const failedWrites=new Set();
  const previewStorage=typeof window.openai?.setWidgetState==='function';
@@ -1711,10 +1729,18 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
      }
     }
     Object.assign(loaded,{attendance,assignments,revision:result.revision});
+    progressCache.delete(payload.date);
+    progressRequests.delete(payload.date);
     persistDate(payload.date);
     return result;
    }
-   const result=await meetingConnection.request(action,payload);
+   const result=action==='load'&&payload.scope==='progress'
+    ? await readProgress(payload.date,payload.reuse)
+    : await meetingConnection.request(action,payload);
+   if(['text','completion'].includes(action)){
+    progressCache.delete(payload.date);
+    progressRequests.delete(payload.date);
+   }
    if(action!=='load')return result;
    const normalized={...result,attendanceRegistered:result.attendance.some(list=>list.length>0)};
    if(payload.scope!=='progress') records[payload.date]=normalized;
@@ -1779,13 +1805,13 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   render();
   try {
     if(businessSchedule?.today!==availableDates()[0])await loadBusinessSchedule();
-    await draftsReady;
+    if(intent!=='view')await draftsReady;
   } catch(error) {showError(error);return;}
   root.dataset.day=date>availableDates()[0]?'tomorrow':'today';
   const allowed = businessSchedule.tasks[date];
   tasks = allTasks.filter(task=>!allowed || allowed.includes(task.id));
   const scope=intent==='view'?'progress':monitor?undefined:'edit';
-  return request('load',{date,scope}).then(result=>{
+  return request('load',{date,scope,reuse:intent==='view'}).then(result=>{
     if ((intent==='assign'||intent==='edit') && !result.attendanceRegistered && root.closest('[data-screen]').hidden===false) {
       busy=false;
       openEntry('attendance','attendance',date);
@@ -2095,7 +2121,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   headerActions.textContent='';
   status.hidden=!board;
   updateStorageNotice();
-  pageName.textContent=board?'担当一覧':currentEntry==='attendance'?'出勤者':'担当割り';
+  pageName.textContent=board?'担当一覧':currentEntry==='attendance'?'出勤者':currentEntry==='view'?'担当・進捗':'担当割り';
   setHubDate(date,(board?state.saved?.date:null)??state.date??today);
   wizardHeader.hidden=false;
   if(busy){main.innerHTML='<p role="status">処理中です…</p>';return;}
@@ -2364,7 +2390,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
    work.promise=(async()=>{
     try {
     await loadBusinessSchedule();
-    const data=await request('load',{date,scope:'progress'});
+    const data=await request('load',{date,scope:'progress',reuse:true});
     if(date!==meetingConnection.today()||homeRequest!==work)return;
     homeRecord={date,data};
     homeError='';
@@ -2580,6 +2606,7 @@ function createRoomInspection(root, openInspection) {
   let polling = false;
   let pollError = '';
   let writeGeneration = 0;
+  let lastRoomRead = 0;
   function applySnapshot(snapshot) {
     if (snapshot.rooms.length !== allRooms.length || allRooms.some(room =>
       !snapshot.rooms.some(source => source.number === room.number))) {
@@ -2593,6 +2620,7 @@ function createRoomInspection(root, openInspection) {
     fields.post.choices = snapshot.confirmationChoices;
     date = snapshot.date;
     ready = true;
+    lastRoomRead = Date.now();
     root.querySelector('.msd-panes').hidden = false;
     for (const header of root.querySelectorAll('.mh-date-band')) {
       setHubDate(header.querySelector('.mh-target-date'), date);
@@ -2641,6 +2669,7 @@ function createRoomInspection(root, openInspection) {
         });
       if (unchanged) version = snapshot.version;
       else applySnapshot(snapshot);
+      lastRoomRead = Date.now();
       if (pollError && syncText.textContent === pollError) syncText.textContent = '';
       pollError = '';
     } catch (error) {
@@ -2747,7 +2776,7 @@ function createRoomInspection(root, openInspection) {
 
   function showPage(page) {
     pagePanels.forEach(panel => { panel.hidden = panel.dataset.pagePanel !== page; });
-    void refreshMap();
+    if (!ready || Date.now() - lastRoomRead >= 15000) void refreshMap();
   }
 
   function selectRoom(room) {
