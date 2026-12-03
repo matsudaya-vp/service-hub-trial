@@ -5,7 +5,16 @@
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>松田屋ホテル 業務統合アプリ・館内試用版</title>
-<style>body { margin: 0; }</style>
+<style>body { margin: 0; }
+    #hub-shift-table {overflow:auto;max-height:calc(100dvh - 180px);border:1px solid var(--line)}
+    #hub-shift-table table {border-collapse:separate;border-spacing:0;min-width:100%;background:var(--paper)}
+    #hub-shift-table th,#hub-shift-table td {white-space:nowrap;text-align:center;padding:8px;border-inline-end:1px solid var(--line);border-block-end:1px solid var(--line)}
+    #hub-shift-table thead {position:sticky;top:0;z-index:2}
+    #hub-shift-table th {background:var(--paper)}
+    #hub-shift-table tr > :first-child {position:sticky;left:0;text-align:left;z-index:1}
+    #hub-shift-controls {display:flex;gap:10px;flex-wrap:wrap;margin-block:12px}
+    #hub-shift-controls > * {min-height:44px;font:inherit}
+  </style>
 </head>
 <body>
 <style>
@@ -1085,6 +1094,7 @@
       <button type="button" data-go="assign"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18m-9 3v5m-2.5-2.5h5"/></svg>担当割り</button>
       <button type="button" data-go="progress"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="3" width="8" height="4" rx="1"/><path d="M8 5H6a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M8 12h.01M8 16h.01M12 12h4m-4 4h4"/></svg>担当・進捗</button>
       <button type="button" data-go="rooms"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 18v3m18-3v3M3 14V7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v7M7 13V9h10v4m-5-4v4"/><rect x="2" y="13" width="20" height="5" rx="1"/></svg>客室点検</button>
+      <button type="button" data-go="shifts">シフト表</button>
       <button type="button" data-go="map"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>全館状況</button>
     </nav>
     <div class="mh-rail-footer">
@@ -1192,6 +1202,16 @@
       <div id="matsudaya-status-design"></div>
     </section>
 
+    <section class="mh-screen" data-screen="shifts" aria-label="シフト表" hidden>
+      <header class="mh-date-band" data-mh-page="シフト表"></header>
+      <div id="hub-shift-controls">
+        <select aria-label="表示する月"></select>
+        <button type="button" class="mh-action" data-shift-today>今日へ</button>
+        <button type="button" class="mh-action" data-shift-refresh>更新</button>
+      </div>
+      <p role="status" data-shift-status></p>
+      <div id="hub-shift-table" tabindex="0" aria-label="月間シフト表"></div>
+    </section>
     <section class="mh-screen mh-admin-screen" data-screen="admin" aria-label="セッティング" hidden>
       <header class="mh-date-band" data-mh-page="セッティング"></header>
       <div class="mh-admin-grid">
@@ -3259,10 +3279,56 @@ function createRoomInspection(root, openInspection) {
     if (window.lucide) window.lucide.createIcons({ attrs: { width: 16, height: 16, 'stroke-width': 1.5 } });
   }
 
+  const shiftScreen=hub.querySelector('[data-screen="shifts"]');
+  const monthPicker=shiftScreen.querySelector('select');
+  const shiftStatus=shiftScreen.querySelector('[data-shift-status]');
+  const shiftTable=shiftScreen.querySelector('#hub-shift-table');
+  let shiftRequest=0;
+  function scrollToToday(){
+    const cell=shiftTable.querySelector('[aria-current="date"]');
+    if(cell)shiftTable.scrollLeft=cell.offsetLeft-shiftTable.querySelector('th').offsetWidth;
+  }
+  async function loadShiftSchedule(id){
+    const request=++shiftRequest;
+    shiftStatus.textContent='シフト表を読み込んでいます…';
+    shiftTable.replaceChildren();
+    try {
+      const result=await pagesConnection.call('shiftSchedule',id);
+      if(request!==shiftRequest)return;
+      monthPicker.replaceChildren(new Option('月を選択',''), ...result.months.map(month=>new Option(month.name,month.id)));
+      monthPicker.value=result.sheet?.id ?? '';
+      shiftStatus.textContent=result.sheet ? '' : '当月のシフト表がありません。表示する月を選んでください。';
+      if(!result.sheet)return;
+      const table=document.createElement('table');
+      const head=table.createTHead(), body=table.createTBody();
+      const today=meetingConnection.today();
+      const date=monthPicker.selectedOptions[0]?.textContent;
+      const current=date===today.slice(2,4)+"'"+Number(today.slice(5,7))+'月';
+      result.sheet.rows.forEach((row,index)=>{
+        const tr=(index<3?head:body).insertRow();
+        row.forEach((value,col)=>{
+          const cell=document.createElement(index<3||col===0?'th':'td');
+          cell.textContent=value;
+          if(index===0&&col>0&&current&&value===String(Number(today.slice(-2))))cell.setAttribute('aria-current','date');
+          tr.append(cell);
+        });
+      });
+      shiftTable.append(table);
+    } catch(error){
+      if(request===shiftRequest)shiftStatus.textContent=error.message;
+    }
+  }
+  monthPicker.addEventListener('change',()=>{if(monthPicker.value)void loadShiftSchedule(Number(monthPicker.value));});
+  shiftScreen.querySelector('[data-shift-refresh]').addEventListener('click',()=>void loadShiftSchedule(monthPicker.value?Number(monthPicker.value):null));
+  shiftScreen.querySelector('[data-shift-today]').addEventListener('click', async ()=>{
+    await loadShiftSchedule(null);
+    scrollToToday();
+  });
   function openScreen(name, shortcut, requestedDate, requestedIntent) {
     const opensService = name === 'attendance' || name === 'assign' || name === 'progress';
     const opensRooms = name === 'rooms' || name === 'map';
     for (const screen of screens) screen.hidden = screen.dataset.screen !== (opensService ? 'service' : opensRooms ? 'rooms' : name);
+    if (name === 'shifts') void loadShiftSchedule(null);
     if (opensRooms) roomInspection.showPage(name === 'map' ? 'map' : 'inspection');
     if (opensService) serviceWorkflow.open(name === 'progress' ? 'view' : name, shortcut, requestedDate, requestedIntent);
     if (name === 'home') {
