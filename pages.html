@@ -297,6 +297,25 @@
   #matsudaya-service-hub .mh-front-code [role="alert"] { color: light-dark(#a51d30, #ff9aa5); }
   #matsudaya-service-hub .mh-front-code-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-block-start: 12px; }
   #matsudaya-service-hub .mh-admin-subtitle { margin-block: 6px 12px; }
+  #matsudaya-service-hub .mh-admin-grid {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px;
+  }
+  #matsudaya-service-hub .mh-admin-grid .mh-panel { padding: 18px; min-width: 0; }
+  #matsudaya-service-hub .mh-admin-grid button { min-height: 48px; }
+  #matsudaya-service-hub .mh-admin-grid .mh-mode-options { gap: 12px; }
+  #matsudaya-service-hub .mh-admin-grid .mh-mode-options label {
+    flex-basis: 100%; display: flex; align-items: center; gap: 10px; min-height: 44px;
+  }
+  #matsudaya-service-hub #hub-set-import:not([hidden]) {
+    grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between;
+    flex-wrap: wrap; gap: 16px;
+  }
+  #matsudaya-service-hub #hub-set-import [role="status"]:empty { display: none; }
+  #matsudaya-service-hub #hub-set-import [role="status"] { margin-block-start: 8px; }
+  #matsudaya-service-hub .mh-admin-subtitle { margin-block-start: 18px; }
+  @media (max-width: 850px) {
+    #matsudaya-service-hub .mh-admin-grid { grid-template-columns: minmax(0, 1fr); }
+  }
   #matsudaya-service-hub .mh-success { color: var(--primary); }
   #matsudaya-service-hub .mh-tasks { list-style: none; padding: 0; }
   #matsudaya-service-hub .mh-tasks label { display: flex; align-items: center; gap: 10px; min-height: 44px; border-bottom: 1px solid var(--line); cursor: pointer; }
@@ -1173,16 +1192,12 @@
 
     <section class="mh-screen mh-admin-screen" data-screen="admin" aria-label="セッティング" hidden>
       <header class="mh-date-band" data-mh-page="セッティング"></header>
-      <section id="hub-pages-access" aria-label="客室台帳への接続"
-        style="padding:12px;margin:0 0 12px;background:var(--paper);border:1px solid var(--line);border-radius:8px">
+      <div class="mh-admin-grid">
+      <section class="mh-panel" id="hub-pages-access" aria-label="客室台帳への接続">
         <h2>客室台帳への接続</h2>
         <p id="hub-pages-status" role="status" style="margin:6px 0"></p>
         <button id="hub-pages-login" class="mh-action mh-primary" type="button">Googleで接続</button>
         <button id="hub-pages-logout" class="mh-action" type="button" hidden>接続解除</button>
-        <div id="hub-set-import" hidden>
-          <button type="button" class="mh-action mh-primary">本日のセット表を読み込む</button>
-          <p role="status"></p>
-        </div>
         <p class="mh-muted" style="margin-top:8px">到着・出発・備考・点検項目を保存できます。出勤者・担当割り・申し送りは既存のミーティングシートと連動します。</p>
       </section>
       <section class="mh-panel">
@@ -1193,6 +1208,15 @@
           <label><input type="checkbox" data-remember-front> このフロント専用端末でモードを保持</label>
         </div>
       </section>
+        <section class="mh-panel" id="hub-set-import" aria-labelledby="hub-set-title" hidden>
+          <div>
+            <h2 id="hub-set-title">セット表</h2>
+            <p>読み込むと、客室点検のチェックや備考が初期化されます。</p>
+            <p role="status"></p>
+          </div>
+          <button type="button" class="mh-action mh-primary">本日のセット表を読み込む</button>
+        </section>
+      </div>
       <dialog class="mh-front-code" aria-labelledby="mh-front-code-title">
         <form>
           <h2 id="mh-front-code-title">フロントに切り替える</h2>
