@@ -9,13 +9,15 @@
     #hub-shift-table {position:relative;overflow:auto;max-height:calc(100dvh - 126px);border:1px solid #d3ded5}
     #hub-shift-table table {table-layout:fixed;border-collapse:separate;border-spacing:0;width:var(--shift-grid-width);background:#fff;font-size:13px;color:#111}
     #hub-shift-table col {width:54px}
-    #hub-shift-table col.shift-name {width:104px}
+    #hub-shift-table col.shift-name {width:72px}
     #hub-shift-table th,#hub-shift-table td {height:24px;overflow-wrap:anywhere;text-align:center;padding:1px 3px;border-inline-end:1px solid #d3ded5;border-block-end:1px solid #d3ded5;background:#fff}
     #hub-shift-table [colspan] {white-space:normal;overflow-wrap:anywhere;font-size:11px}
     #hub-shift-table [aria-current="date"] {box-shadow:inset 0 0 0 2px #2463b1}
     #hub-shift-table thead {position:sticky;top:0;z-index:2}
     #hub-shift-table th {font-weight:500}
-    #hub-shift-table .shift-fixed {position:sticky;left:0;z-index:1;border-inline-end:3px solid #999}
+    #hub-shift-table tbody .shift-fixed {text-align:left;padding-inline:8px}
+    #hub-shift-table .shift-current {box-shadow:inset 1px 0 #2463b1,inset -1px 0 #2463b1}
+    #hub-shift-table .shift-fixed {position:sticky;left:0;z-index:1;border-inline-end:1px solid #999}
     #hub-shift-tabs {display:flex;gap:6px;overflow-x:auto;padding-block:6px}
     #matsudaya-service-hub [data-shift-status]:not(:empty) {padding-block:4px}
     #hub-shift-tabs button {flex:none;min-height:44px}
@@ -3341,7 +3343,7 @@ function createRoomInspection(root, openInspection) {
         visibleRows=rows.map((_,i)=>i),visibleColumns=(rows[0]||[]).map((_,i)=>i)}=result.sheet;
       const fixedColumn=visibleColumns.find(col=>col<frozenColumns);
       const isNameColumn=col=>col===fixedColumn||(monthTab&&col===33);
-      const width=visibleColumns.reduce((total,col)=>total+(isNameColumn(col)?104:54),0);
+      const width=visibleColumns.reduce((total,col)=>total+(isNameColumn(col)?72:54),0);
       table.style.setProperty('--shift-grid-width', width+'px');
       const cols=document.createElement('colgroup');
       for(const col of visibleColumns){
@@ -3353,6 +3355,7 @@ function createRoomInspection(root, openInspection) {
       const head=table.createTHead(), body=table.createTBody();
       const today=meetingConnection.today();
       const current=monthTab&&name.slice(0,-1)===today.slice(2,4)+"'"+Number(today.slice(5,7));
+      const todayColumn=current?visibleColumns.find(col=>col>0&&col<=31&&rows[0][col]===String(Number(today.slice(-2)))):undefined;
       const mergedCells=new Map();
       for(const [row,col,height,width] of merges){
         const bottom=Math.min(row+height,row<frozenRows?frozenRows:rows.length);
@@ -3374,6 +3377,7 @@ function createRoomInspection(root, openInspection) {
           if(merge){cell.rowSpan=merge.height;cell.colSpan=merge.width;}
           if(backgrounds?.[merge?.row??index]?.[merge?.col??col])cell.style.backgroundColor=backgrounds[merge?.row??index][merge?.col??col];
           if(colors?.[merge?.row??index]?.[merge?.col??col])cell.style.color=colors[merge?.row??index][merge?.col??col];
+          if(col===todayColumn&&cell.colSpan===1&&index!==0)cell.classList.add('shift-current');
           if(value)cell.title=value;
           if(index===0&&col>0&&col<=31&&current&&value===String(Number(today.slice(-2))))cell.setAttribute('aria-current','date');
           tr.append(cell);
