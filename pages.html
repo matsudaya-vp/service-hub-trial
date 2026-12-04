@@ -1289,13 +1289,16 @@ const pagesConnection = (() => {
     logout.hidden = !session;
     alert.hidden = !!session;
   }
-  async function send(action, payload = {}) {
+  async function send(action, payload = {}, onTiming) {
+    const started = onTiming ? performance.now() : 0;
     const result = await fetch(api, {
       method: 'POST', credentials: 'omit', cache: 'no-store', redirect: 'follow',
       headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
       body: JSON.stringify({ action, ...payload })
     });
+    const receivedHeaders = onTiming ? performance.now() : 0;
     const reply = await result.json();
+    if (onTiming) onTiming({ wait: receivedHeaders - started, body: performance.now() - receivedHeaders });
     if (!reply.ok) {
       if (reply.auth) {
         session = null;
@@ -1363,11 +1366,11 @@ const pagesConnection = (() => {
       if (!window.confirm(snapshot.date + 'のセット表を読み込みます。客室点検のチェックや備考などは初期化されます。実行しますか？')) return null;
       return send('importSetSheet', {session, confirmed:true, date:snapshot.date, version:snapshot.version});
     },
-    async call(action, edit) {
+    async call(action, edit, onTiming) {
       await ready;
       if (!session) throw new Error('「セッティング」で「Googleで接続」を押してください。');
       try {
-        return await send(action, { session, edit });
+        return await send(action, { session, edit }, onTiming);
       } catch (error) {
         if (error instanceof TypeError || error instanceof SyntaxError) {
           throw new Error('客室台帳に接続できませんでした。通信状況を確認してください。');
@@ -3378,6 +3381,7 @@ function createRoomInspection(root, openInspection) {
   let shiftRequest=0;
   let activeSheet=null;
   let shiftTabsKey=null;
+  let overviewPrefetchScheduled=false;
   const shiftCache=new Map();
   const shiftPending=new Map();
   const shiftPositions=new Map();
@@ -3387,11 +3391,14 @@ function createRoomInspection(root, openInspection) {
   function fetchShiftSnapshot(id){
     if(shiftPending.has(id))return shiftPending.get(id);
     const started=performance.now();
-    const pending=pagesConnection.call('shiftSchedule',id).then(result=>{
+    let responseTiming;
+    const pending=pagesConnection.call('shiftSchedule',id,timing=>{responseTiming=timing;}).then(result=>{
       if(result.months.some(item=>item.id===result.sheet?.id&&item.name==='シフト')){
         performance.clearMeasures('shift-overview-fetch');
         const timing=performance.measure('shift-overview-fetch',{start:started,end:performance.now()});
-        console.info('shift-overview-fetch',Math.round(timing.duration),'ms');
+        console.info('shift-overview-fetch',Math.round(timing.duration),'ms',
+          'response',Math.round(responseTiming?.wait ?? 0),'ms',
+          'body',Math.round(responseTiming?.body ?? 0),'ms');
       }
       const sheetId=result.sheet?.id ?? id;
       const key=JSON.stringify(result.sheet);
@@ -3440,6 +3447,19 @@ function createRoomInspection(root, openInspection) {
       button.setAttribute('aria-pressed',String(button.dataset.sheetId===String(id)));
     }
   }
+  function prefetchShiftOverview(result){
+    if(overviewPrefetchScheduled||navigator.connection?.saveData)return;
+    const overview=result.months.find(item=>item.name==='シフト');
+    if(!overview||overview.id===activeSheet)return;
+    overviewPrefetchScheduled=true;
+    window.setTimeout(()=>{
+      if(document.hidden||shiftScreen.hidden||shiftPending.size||shiftCache.has(overview.id)){
+        overviewPrefetchScheduled=false;
+        return;
+      }
+      void fetchShiftSnapshot(overview.id).catch(()=>{overviewPrefetchScheduled=false;});
+    },500);
+  }
   function showShiftSnapshot(snapshot){
     const {result}=snapshot;
     activeSheet=result.sheet?.id ?? null;
@@ -3472,6 +3492,7 @@ function createRoomInspection(root, openInspection) {
         console.info('shift-overview-build',Math.round(timing.duration),'ms');
       }
     }
+    prefetchShiftOverview(result);
     if(shiftTable.firstElementChild===snapshot.table)return;
     shiftTable.replaceChildren(snapshot.table);
     const [left,top]=shiftPositions.get(activeSheet)||[0,0];
