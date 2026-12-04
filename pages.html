@@ -14,6 +14,7 @@
     #hub-shift-table :is(th,td):not([colspan]):not([rowspan]) {height:22px;line-height:18px;padding-block:1px}
     #hub-shift-table tbody .shift-empty-row :is(th,td):not([colspan]):not([rowspan]) {height:2.2px;line-height:0;padding-block:0}
     #hub-shift-table .shift-empty-column {padding-inline:0}
+    #hub-shift-table .shift-fit-code {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     #hub-shift-table [colspan] {white-space:normal;overflow-wrap:anywhere;font-size:11px}
     #hub-shift-table [aria-current="date"] {box-shadow:inset 0 0 0 2px #2463b1}
     #hub-shift-table thead {position:sticky;top:0;z-index:2}
@@ -3396,6 +3397,26 @@ function createRoomInspection(root, openInspection) {
         });
       });
       shiftTable.replaceChildren(table);
+      const canvas= document.createElement('canvas').getContext('2d');
+      const firstCell=table.querySelector('tbody td:not([colspan]):not([rowspan])');
+      if(canvas && firstCell){
+        const style=getComputedStyle(firstCell);
+        const size=parseFloat(style.fontSize);
+        canvas.font=size+'px '+style.fontFamily;
+        const widths=new Map();
+        for(const cell of table.querySelectorAll('tbody td:not([colspan]):not([rowspan])')){
+          const value=cell.textContent.trim().replace(/\s+/g,' ');
+          if(!value)continue;
+          if(!widths.has(value))widths.set(value,canvas.measureText(value).width);
+          const available=44-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight)-parseFloat(style.borderRightWidth)-1;
+          if(widths.get(value)>available){
+            cell.classList.add('shift-fit-code');
+            const fitted=Math.floor(size*available/widths.get(value)*10)/10;
+            cell.style.fontSize=Math.max(8,fitted)+'px';
+            if(fitted<8)cell.addEventListener('click',()=>window.alert(cell.title));
+          }
+        }
+      }
       const [left,top]=shiftPositions.get(activeSheet)||[0,0];
       shiftTable.scrollLeft=left;
       shiftTable.scrollTop=top;
