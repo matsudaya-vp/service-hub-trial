@@ -1616,7 +1616,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
     const notes = snapshot.handover.filter(note => note.text.trim())
       .map(note => '<tr><td>' + textCell(note.id) + '</td></tr>').join('') ||
       '<tr><td><div class="ap-text-field"><span class="ap-note">申し送り事項なし</span></div></td></tr>';
-    const shifts = ["早番","遅出","中抜","9時出","午前休","午後休","フロント"].map((label,index) => {
+    const shifts = ["早番","遅出","中抜","9時出","午前休","午後休"].map((label,index) => {
       const names = snapshot.attendance[index] ?? [];
       return '<div><dt>' + label + '</dt><dd>' + (names.length ?
         names.map(name => '<span>' + escapeHtml(name) + '</span>').join(" ") : '<span class="ap-note">ーー</span>') + '</dd></div>';
@@ -2261,7 +2261,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   const roster=rosterForShift(activeShift);
   main.innerHTML=`<div class="aw-edit-body">
     <div class="aw-attendance">
-      <div class="aw-shifts" aria-label="勤務区分">${shifts.map((name,index)=>`
+      <div class="aw-shifts" aria-label="勤務区分">${shifts.slice(0,frontIndex).map((name,index)=>`
         <button type="button" data-shift="${index}" aria-pressed="${activeShift===index}"><strong>${name}</strong><span>${state.attendance[index].length}/${rosterForShift(index).length} 名</span></button>
       `).join('')}</div>
       <section class="aw-person-panel"><h4>${label}の出勤者</h4><div class="aw-names">${roster.map((person,index)=>{
@@ -2587,7 +2587,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
    return {
     error:homeError,
     date:homeDate,
-    attendance:shifts.map((label,index)=>[label,attendance[index].join('、')]),
+    attendance:shifts.slice(0,frontIndex).map((label,index)=>[label,attendance[index].join('、')]),
     handover:handover.map(({id,text})=>({id,text})),
     completion:{done:tracked.length-remaining.length,total:tracked.length,remaining}
    };
