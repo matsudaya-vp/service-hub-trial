@@ -6,6 +6,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>松田屋ホテル 業務統合アプリ・館内試用版</title>
 <style>body { margin: 0; }
+    #assignee-wizard[data-layout=tablet] .aw-attendance .aw-shifts {gap:5px}
+    #assignee-wizard[data-layout=tablet] .aw-attendance .aw-shifts button {min-height:clamp(44px,7dvh,52px)}
+    #assignee-wizard[data-layout=tablet] .aw-edit-body:has(.aw-attendance) {padding-block:12px}
+    #assignee-wizard[data-layout=tablet] div.aw-attendance-footer {padding-block:8px}
+    #assignee-wizard[data-layout=tablet] .aw-attendance-footer [data-action="save-attendance"].aw-primary {min-height:48px}
+  
     #hub-shift-table {position:relative;overflow:auto;max-height:calc(100dvh - 126px);border:1px solid #d3ded5}
     #hub-shift-table table {table-layout:fixed;border-collapse:separate;border-spacing:0;width:var(--shift-grid-width);background:#fff;font-size:13px;color:#111}
     #hub-shift-table col {width:44px}
@@ -1610,7 +1616,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
     const notes = snapshot.handover.filter(note => note.text.trim())
       .map(note => '<tr><td>' + textCell(note.id) + '</td></tr>').join('') ||
       '<tr><td><div class="ap-text-field"><span class="ap-note">申し送り事項なし</span></div></td></tr>';
-    const shifts = ["早番","遅出","中抜","9時出","フロント"].map((label,index) => {
+    const shifts = ["早番","遅出","中抜","9時出","午前休","午後休","フロント"].map((label,index) => {
       const names = snapshot.attendance[index] ?? [];
       return '<div><dt>' + label + '</dt><dd>' + (names.length ?
         names.map(name => '<span>' + escapeHtml(name) + '</span>').join(" ") : '<span class="ap-note">ーー</span>') + '</dd></div>';
@@ -1697,7 +1703,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   return items.map(task=>({name:task.name,group,items:[task]}));
  });
  let units=makeUnits();
- const shifts=['早番','遅出','中抜','9時出','フロント'];
+ const shifts=['早番','遅出','中抜','9時出','午前休','午後休','フロント'];
  const frontIndex=shifts.length-1;
  const rosterForShift=index=>index===frontIndex?data.front:data.people;
  const emptyAttendance=()=>shifts.map(()=>[]);
@@ -1856,7 +1862,13 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
     const sheetAssignments=Object.fromEntries(Object.entries(assignments).map(([id,{main,sub}])=>[
      id,{main:isUnassigned(main)?'ーー':main,sub:isUnassigned(sub)?'ーー':sub}
     ]));
-    const result=await meetingConnection.request('save',{date:payload.date,revision:payload.revision,attendance,assignments:sheetAssignments});
+    const existingShifts=[...attendance.slice(0,4),attendance[frontIndex]];
+    const halfDay=attendance.slice(4,frontIndex);
+    if(halfDay.some(names=>names.length)&&!Array.isArray(loaded.halfDay)){
+      throw new Error('半日休に対応した出勤者データを読み直してください。');
+    }
+    const result=await meetingConnection.request('save',{date:payload.date,revision:payload.revision,
+      attendance:existingShifts,halfDay,assignments:sheetAssignments});
     if(action==='save') draftByDate.delete(payload.date);
     else {
      const checkpoint=draftByDate.get(payload.date);
@@ -1866,7 +1878,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
       draftByDate.set(payload.date,{...checkpoint,revision:result.revision,assignments:adjusted});
      }
     }
-    Object.assign(loaded,{attendance,assignments,revision:result.revision});
+    Object.assign(loaded,{attendance,halfDay,assignments,revision:result.revision});
     if(editPrefetch?.date===payload.date)editPrefetch=undefined;
     progressCache.delete(payload.date);
     progressRequests.delete(payload.date);
@@ -1883,7 +1895,8 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
     progressRequests.delete(payload.date);
    }
    if(action!=='load')return result;
-   const normalized={...result,attendanceRegistered:result.attendance.some(list=>list.length>0)};
+   const attendance=[...result.attendance.slice(0,4),...(result.halfDay??[[],[]]),result.attendance[4]];
+   const normalized={...result,attendance,attendanceRegistered:attendance.some(list=>list.length>0)};
    if(payload.scope!=='progress') records[payload.date]=normalized;
    return normalized;
   } finally {
