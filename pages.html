@@ -3390,7 +3390,8 @@ function createRoomInspection(root, openInspection) {
     const pending=pagesConnection.call('shiftSchedule',id).then(result=>{
       if(result.months.some(item=>item.id===result.sheet?.id&&item.name==='シフト')){
         performance.clearMeasures('shift-overview-fetch');
-        performance.measure('shift-overview-fetch',{start:started,end:performance.now()});
+        const timing=performance.measure('shift-overview-fetch',{start:started,end:performance.now()});
+        console.info('shift-overview-fetch',Math.round(timing.duration),'ms');
       }
       const sheetId=result.sheet?.id ?? id;
       const key=JSON.stringify(result.sheet);
@@ -3467,7 +3468,8 @@ function createRoomInspection(root, openInspection) {
       snapshot.builtFor=today;
       if(result.months.some(item=>item.id===activeSheet&&item.name==='シフト')){
         performance.clearMeasures('shift-overview-build');
-        performance.measure('shift-overview-build',{start:started,end:performance.now()});
+        const timing=performance.measure('shift-overview-build',{start:started,end:performance.now()});
+        console.info('shift-overview-build',Math.round(timing.duration),'ms');
       }
     }
     if(shiftTable.firstElementChild===snapshot.table)return;
