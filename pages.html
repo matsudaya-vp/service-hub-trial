@@ -11,6 +11,21 @@
     #assignee-wizard[data-layout=tablet] .aw-edit-body:has(.aw-attendance) {padding-block:12px}
     #assignee-wizard[data-layout=tablet] div.aw-attendance-footer {padding-block:8px}
     #assignee-wizard[data-layout=tablet] .aw-attendance-footer [data-action="save-attendance"].aw-primary {min-height:48px}
+    @media (min-width: 741px) {
+      #assignee-wizard[data-layout=tablet]:has(.aw-attendance) {
+        display:flex; flex-direction:column;
+        min-height:calc(clamp(555px,100dvh,680px) - 14px);
+      }
+      #assignee-wizard[data-layout=tablet] #aw-content:has(.aw-attendance) {
+        display:flex; flex-direction:column; flex:1;
+      }
+      #assignee-wizard[data-layout=tablet] .aw-edit-body:has(.aw-attendance) {display:flex;flex:1}
+      #assignee-wizard[data-layout=tablet] .aw-edit-body > .aw-attendance {flex:1}
+      #assignee-wizard[data-layout=tablet] .aw-attendance .aw-shifts {
+        align-content:stretch; grid-template-rows:repeat(6,minmax(44px,1fr));
+      }
+      #assignee-wizard[data-layout=tablet] .aw-attendance .aw-shifts button {min-height:44px}
+    }
   
     #hub-shift-table {position:relative;overflow:auto;max-height:calc(100dvh - 126px);border:1px solid #d3ded5}
     #hub-shift-table table {table-layout:fixed;border-collapse:separate;border-spacing:0;width:var(--shift-grid-width);background:#fff;font-size:13px;color:#111}
