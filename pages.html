@@ -266,6 +266,12 @@
       column-gap: 24px;
     }
     #matsudaya-service-hub .mh-attendance dl > div:nth-child(4) { border-top: 0; }
+    @media (max-height: 650px) {
+      #matsudaya-service-hub .mh-home-body { --mh-home-extra: 0px; gap: 8px; padding-block: 8px; }
+      #matsudaya-service-hub .mh-home-card .mh-home-title { min-height: 40px; }
+      #matsudaya-service-hub .mh-attendance dl > div { padding-block: 2px; }
+      #matsudaya-service-hub .mh-home-progress .mh-home-progress-body { padding-block: 5px; }
+    }
   }
   #matsudaya-service-hub .mh-attendance dd { min-width: 0; font-size: 20px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
   #matsudaya-service-hub .mh-home-pencil {
