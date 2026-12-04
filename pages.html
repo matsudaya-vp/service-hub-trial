@@ -1721,6 +1721,25 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
  let homeRequest;
  const progressCache=new Map();
  const progressRequests=new Map();
+ let editPrefetch;
+ function readEdit(date){
+  const identity=meetingConnection.registration()?.session;
+  if(!identity||date!==meetingConnection.today())return meetingConnection.request('load',{date,scope:'edit'});
+  if(editPrefetch?.date===date&&editPrefetch.identity===identity&&
+     (editPrefetch.at===undefined||Date.now()-editPrefetch.at<15000)){
+    return editPrefetch.promise.then(data=>structuredClone(data));
+  }
+  const entry={date,identity};
+  editPrefetch=entry;
+  entry.promise=meetingConnection.request('load',{date,scope:'edit'}).then(data=>{
+    entry.at=Date.now();
+    return data;
+  }).catch(error=>{
+    if(editPrefetch===entry)editPrefetch=undefined;
+    throw error;
+  });
+  return entry.promise.then(data=>structuredClone(data));
+ }
  function readProgress(date,reuse){
   const identity=meetingConnection.registration()?.session;
   const cached=progressCache.get(date);
@@ -1820,6 +1839,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   session=Boolean(meetingConnection.registration());
   try {
    if(action==='save'||action==='save-attendance'){
+    if(editPrefetch?.date===payload.date)editPrefetch=undefined;
     const loaded=records[payload.date];
     if(!loaded || loaded.revision!==payload.revision) throw new Error('担当データを読み直してください。');
     const attendance=payload.attendance??loaded.attendance;
@@ -1841,6 +1861,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
      }
     }
     Object.assign(loaded,{attendance,assignments,revision:result.revision});
+    if(editPrefetch?.date===payload.date)editPrefetch=undefined;
     progressCache.delete(payload.date);
     progressRequests.delete(payload.date);
     persistDate(payload.date);
@@ -1848,8 +1869,10 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
    }
    const result=action==='load'&&payload.scope==='progress'
     ? await readProgress(payload.date,payload.reuse)
+    : action==='load'&&payload.scope==='edit' ? await readEdit(payload.date)
     : await meetingConnection.request(action,payload);
    if(['text','completion'].includes(action)){
+    if(editPrefetch?.date===payload.date)editPrefetch=undefined;
     progressCache.delete(payload.date);
     progressRequests.delete(payload.date);
    }
@@ -2171,6 +2194,10 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   }
   const schedule=businessSchedule;
   const plannedReopening=schedule.reopening>schedule.tomorrow;
+  if(!monitor && !document.hidden && !root.closest('[data-screen]').hidden &&
+     (currentEntry==='attendance'||currentEntry==='assign') && meetingConnection.registration()){
+    void readEdit(schedule.today).catch(()=>{});
+  }
   const days=[
     {label:'本日',day:'today',date:schedule.today},
     {label:'明日',day:'tomorrow',date:schedule.tomorrow}
@@ -2453,6 +2480,10 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
    if(busy)return;
    today=meetingConnection.today();
    if(intent==='view'){
+    if(currentEntry==='view'&&state.view==='view'&&state.date===(requestedDate||today)){
+      void refreshAssignmentList();
+      return;
+    }
     if(currentEntry!=='view'){rememberView();currentEntry='view';}
     connect(requestedDate||today,'view');
     return;
@@ -2707,8 +2738,10 @@ function createRoomInspection(root, openInspection) {
   let selected;
   let editingField;
 
+  let lastMapMarkup;
   function renderMap() {
-    map.innerHTML = mapLayout.map((row, index) => `<div class="msd-map-line"><span class="msd-map-floor">${6 - index}階</span>${row.map(value => {
+    if (map.closest('[data-page-panel]').hidden || root.closest('[data-screen]').hidden) return;
+    const markup = mapLayout.map((row, index) => `<div class="msd-map-line"><span class="msd-map-floor">${6 - index}階</span>${row.map(value => {
       if (!value) return '<span aria-hidden="true"></span>';
       const room = allRooms.find(item => Number(item.number) === value);
       const status = roomState(room);
@@ -2717,6 +2750,10 @@ function createRoomInspection(root, openInspection) {
         aria-label="${value}号室、${stateLabels[status]}${room.early ? '、アーリー' : ''}${surname ? '、' + safe(surname) : ''}${room.guests ? '、人数 ' + safe(room.guests) : ''}、客室点検を開く">
         <strong>${value}</strong>${surname ? `<small>${safe(surname)}</small>` : ''}${room.guests ? `<small>${safe(room.guests)}</small>` : ''}</button>`;
     }).join('')}</div>`).join('');
+    if (markup !== lastMapMarkup) {
+      map.innerHTML = markup;
+      lastMapMarkup = markup;
+    }
   }
 
   const syncText = root.querySelector('[data-room-sync]');
@@ -2733,8 +2770,11 @@ function createRoomInspection(root, openInspection) {
       !snapshot.rooms.some(source => source.number === room.number))) {
       throw new Error('シートと画面の客室番号が一致しません。');
     }
+    const changed = [];
     for (const incoming of snapshot.rooms) {
-      Object.assign(allRooms.find(room => room.number === incoming.number), incoming);
+      const room = allRooms.find(item => item.number === incoming.number);
+      if (Object.keys(incoming).some(key => JSON.stringify(incoming[key]) !== JSON.stringify(room[key]))) changed.push(room);
+      Object.assign(room, incoming);
     }
     version = snapshot.version;
     fields.pre.choices = snapshot.inspectorChoices;
@@ -2747,7 +2787,19 @@ function createRoomInspection(root, openInspection) {
       setHubDate(header.querySelector('.mh-target-date'), date);
       header.querySelector('.mh-weather')?.setAttribute('hidden', '');
     }
-    showFloor(activeFloor || '1', selected?.number || '105');
+    if (!selected) showFloor(activeFloor || '1', '105');
+    else {
+      for (const room of changed) {
+        const button = list.querySelector('[data-room="' + room.number + '"]');
+        if (!button) continue;
+        const focused = document.activeElement === button;
+        const row = button.closest('li');
+        row.insertAdjacentHTML('beforebegin', roomRow(room, selected.number));
+        if (focused) row.previousElementSibling.firstElementChild.focus({preventScroll:true});
+        row.remove();
+      }
+      if (changed.includes(selected)) selectRoom(selected);
+    }
     renderMap();
     mapTime.textContent = mapClock.format(new Date()) + ' 取得';
   }
@@ -2897,6 +2949,7 @@ function createRoomInspection(root, openInspection) {
 
   function showPage(page) {
     pagePanels.forEach(panel => { panel.hidden = panel.dataset.pagePanel !== page; });
+    if (page === 'map') renderMap();
     if (!ready || Date.now() - lastRoomRead >= 15000) void refreshMap();
   }
 
@@ -3240,6 +3293,7 @@ function createRoomInspection(root, openInspection) {
     if(!homePage.hidden && !hub.querySelector('dialog[open]'))renderHome();
   }
 
+  let homeRenderKey;
   function renderHome() {
     const data = serviceWorkflow.homeData();
     setHubDate(homePage.querySelector('.mh-target-date'), data.date);
@@ -3254,6 +3308,10 @@ function createRoomInspection(root, openInspection) {
       meetingNotice.append(' ',link);
     }
     for(const [id,update] of handoverRows) if(!data.handover.some(note=>note.id===id)) update('');
+    const pending = roomInspection.pendingPost();
+    const renderKey=JSON.stringify([data,pending,Boolean(meetingConnection.registration())]);
+    if(homeRenderKey===renderKey)return;
+    homeRenderKey=renderKey;
     const attendance = data.attendance.map(([label, names]) => {
       const row = document.createElement('div');
       const term = document.createElement('dt');
@@ -3282,7 +3340,6 @@ function createRoomInspection(root, openInspection) {
       item.textContent = name;
       return item;
     }));
-    const pending = roomInspection.pendingPost();
     hub.querySelector('[data-home-pending-count]').textContent = `${pending.length}室`;
     hub.querySelector('[data-home-pending]').replaceChildren(...pending.map(number => {
       const item = document.createElement('li');
