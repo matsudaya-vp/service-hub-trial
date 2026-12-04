@@ -14,6 +14,7 @@
     #hub-shift-table :is(th,td):not([colspan]):not([rowspan]) {height:22px;line-height:18px;padding-block:1px}
     #hub-shift-table tbody .shift-empty-row :is(th,td):not([colspan]):not([rowspan]) {height:2.2px;line-height:0;padding-block:0}
     #hub-shift-table .shift-empty-column {padding-inline:0}
+    #matsudaya-service-hub #hub-shift-table tbody td:not(.shift-empty-column) {padding-inline:4px}
     #hub-shift-table .shift-fit-code {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     #hub-shift-table [colspan] {white-space:normal;overflow-wrap:anywhere;font-size:11px}
     #hub-shift-table [aria-current="date"] {box-shadow:inset 0 0 0 2px #2463b1}
@@ -1301,7 +1302,10 @@ const pagesConnection = (() => {
         localStorage.removeItem(sessionKey);
         showStatus('Googleで接続し直してください。');
       }
-      throw new Error(reply.message || '客室台帳に接続できませんでした。');
+      const error = new Error(reply.message || '客室台帳に接続できませんでした。');
+      error.accessDenied = reply.auth || reply.accessDenied ||
+        (action === 'shiftSchedule' && reply.message === 'このGoogleアカウントにはシフト表の閲覧権限がありません。');
+      throw error;
     }
     return reply.data;
   }
@@ -1350,6 +1354,10 @@ const pagesConnection = (() => {
   }
   const ready = connect();
   return {
+    async isConnected() {
+      await ready;
+      return !!session;
+    },
     async importSetSheet() {
       const snapshot = await this.call('load');
       if (!window.confirm(snapshot.date + 'のセット表を読み込みます。客室点検のチェックや備考などは初期化されます。実行しますか？')) return null;
@@ -3294,63 +3302,120 @@ function createRoomInspection(root, openInspection) {
   shiftScreen.querySelector('.mh-date-band-main .mh-weather').replaceWith(shiftTabs);
   const shiftStatus=shiftScreen.querySelector('[data-shift-status]');
   const shiftTable=shiftScreen.querySelector('#hub-shift-table');
+  const shiftFreshMs=15000;
   let shiftRequest=0;
   let activeSheet=null;
+  let shiftTabsKey=null;
   const shiftCache=new Map();
   const shiftPending=new Map();
   const shiftPositions=new Map();
   function rememberShiftPosition(){
     if(activeSheet!==null&&shiftTable.firstElementChild)shiftPositions.set(activeSheet,[shiftTable.scrollLeft,shiftTable.scrollTop]);
   }
+  function fetchShiftSnapshot(id){
+    if(shiftPending.has(id))return shiftPending.get(id);
+    const pending=pagesConnection.call('shiftSchedule',id).then(result=>{
+      const sheetId=result.sheet?.id ?? id;
+      const key=JSON.stringify(result.sheet);
+      const previous=shiftCache.get(sheetId);
+      const snapshot=previous?.key===key ? previous : {key};
+      snapshot.result=result;
+      snapshot.checkedAt=Date.now();
+      shiftCache.set(id,snapshot);
+      shiftCache.set(sheetId,snapshot);
+      return snapshot;
+    }).finally(()=>shiftPending.delete(id));
+    shiftPending.set(id,pending);
+    return pending;
+  }
   async function loadShiftSchedule(id){
     const request=++shiftRequest;
     rememberShiftPosition();
     const cached=shiftCache.get(id);
-    if(id!==activeSheet){
-      if(cached)renderShiftSchedule(cached);
-      else {activeSheet=null;shiftTable.replaceChildren();}
+    if(cached)showShiftSnapshot(cached);
+    else {
+      activeSheet=null;
+      shiftTable.replaceChildren();
+      selectShiftTab(id);
+      shiftStatus.textContent='シフト表を読み込んでいます…';
     }
-    shiftStatus.textContent=shiftTable.firstElementChild?'最新版を確認しています…':'シフト表を読み込んでいます…';
+    if(cached && Date.now()-cached.checkedAt<shiftFreshMs)return;
     try {
-      let pending=shiftPending.get(id);
-      if(!pending){
-        pending=pagesConnection.call('shiftSchedule',id).finally(()=>shiftPending.delete(id));
-        shiftPending.set(id,pending);
-      }
-      const result=await pending;
-      shiftCache.set(id,result);
-      if(result.sheet)shiftCache.set(result.sheet.id,result);
-      if(request!==shiftRequest)return;
+      const snapshot=await fetchShiftSnapshot(id);
+      if(request!==shiftRequest||shiftScreen.hidden)return;
       rememberShiftPosition();
-      renderShiftSchedule(result);
+      showShiftSnapshot(snapshot);
     } catch(error){
+      if(error.accessDenied){
+        shiftCache.clear();
+        shiftPositions.clear();
+        activeSheet=null;
+        shiftTable.replaceChildren();
+        shiftTabs.replaceChildren();
+        shiftTabsKey=null;
+      }
       if(request===shiftRequest)shiftStatus.textContent=error.message;
     }
   }
-  function renderShiftSchedule(result){
-      activeSheet=result.sheet?.id ?? null;
-      const name=result.months.find(item=>item.id===activeSheet)?.name||'';
-      const monthTab=/^[0-9]{2}'[0-9]{1,2}(月|s)$/.test(name);
-      const focusedTab=shiftTabs.contains(document.activeElement);
+  function selectShiftTab(id){
+    for(const button of shiftTabs.children){
+      button.setAttribute('aria-pressed',String(button.dataset.sheetId===String(id)));
+    }
+  }
+  function showShiftSnapshot(snapshot){
+    const {result}=snapshot;
+    activeSheet=result.sheet?.id ?? null;
+    const tabsKey=JSON.stringify(result.months);
+    if(shiftTabsKey!==tabsKey){
+      const focusedId=shiftTabs.contains(document.activeElement)?document.activeElement.dataset.sheetId:null;
       shiftTabs.replaceChildren(...result.months.map(item=>{
         const button=document.createElement('button');
         button.type='button';
         button.className='mh-action';
         button.dataset.sheetId=item.id;
         button.textContent=item.name;
-        button.setAttribute('aria-pressed',String(item.id===activeSheet));
         button.addEventListener('click',()=>void loadShiftSchedule(item.id));
         return button;
       }));
-      if(focusedTab)shiftTabs.querySelector('[aria-pressed="true"]')?.focus({preventScroll:true});
-      shiftStatus.textContent=result.sheet ? '' : '当月のシフト表がありません。表示する月を選んでください。';
-      if(!result.sheet){shiftTable.replaceChildren();return;}
+      shiftTabsKey=tabsKey;
+      if(focusedId!==null)[...shiftTabs.children].find(button=>button.dataset.sheetId===focusedId)?.focus({preventScroll:true});
+    }
+    selectShiftTab(activeSheet);
+    shiftStatus.textContent=result.sheet ? '' : '当月のシフト表がありません。表示する月を選んでください。';
+    if(!result.sheet){shiftTable.replaceChildren();return;}
+    const today=meetingConnection.today();
+    if(!snapshot.table||snapshot.builtFor!==today){
+      snapshot.table=buildShiftTable(result,today);
+      snapshot.builtFor=today;
+    }
+    if(shiftTable.firstElementChild===snapshot.table)return;
+    shiftTable.replaceChildren(snapshot.table);
+    const [left,top]=shiftPositions.get(activeSheet)||[0,0];
+    shiftTable.scrollLeft=left;
+    shiftTable.scrollTop=top;
+  }
+  window.setTimeout(async ()=>{
+    if(shiftRequest||document.hidden||navigator.connection?.saveData)return;
+    if(await pagesConnection.isConnected() && !shiftRequest){
+      void fetchShiftSnapshot(null).catch(()=>{});
+    }
+  },2000);
+  function buildShiftTable(result,today){
+      const name=result.months.find(item=>item.id===result.sheet.id)?.name||'';
+      const monthTab=/^[0-9]{2}'[0-9]{1,2}(月|s)$/.test(name);
       const table=document.createElement('table');
       const {rows,backgrounds,colors,merges=[],frozenRows=3,frozenColumns=1,
         visibleRows=rows.map((_,i)=>i),visibleColumns=(rows[0]||[]).map((_,i)=>i)}=result.sheet;
       const fixedColumn=visibleColumns.find(col=>col<frozenColumns);
       const isNameColumn=col=>col===fixedColumn||(monthTab&&col===33);
-      const emptyColumns=new Set(visibleColumns.filter(col=>!isNameColumn(col) && visibleRows.every(row=>!String(rows[row][col] ?? '').trim()) && !merges.some(([row,start,height,width])=>visibleRows.some(y=>y>=row&&y<row+height) && String(rows[row][start] ?? '').trim() && visibleColumns.filter(x=>x>=start&&x<start+width).every(x=>x===col))));
+      const columnsWithMergedText=new Set();
+      for(const [row,start,height,width] of merges){
+        if(!String(rows[row][start] ?? '').trim() || !visibleRows.some(y=>y>=row&&y<row+height))continue;
+        const columns=visibleColumns.filter(col=>col>=start&&col<start+width);
+        if(columns.length===1)columnsWithMergedText.add(columns[0]);
+      }
+      const emptyColumns=new Set(visibleColumns.filter(col=>!isNameColumn(col) &&
+        !columnsWithMergedText.has(col) && visibleRows.every(row=>!String(rows[row][col] ?? '').trim())));
       const width=visibleColumns.reduce((total,col)=>total+(isNameColumn(col)?72:emptyColumns.has(col)?4.4:44),0);
       table.style.setProperty('--shift-grid-width', width+'px');
       const cols=document.createElement('colgroup');
@@ -3362,7 +3427,6 @@ function createRoomInspection(root, openInspection) {
       }
       table.append(cols);
       const head=table.createTHead(), body=table.createTBody();
-      const today=meetingConnection.today();
       const current=monthTab&&name.slice(0,-1)===today.slice(2,4)+"'"+Number(today.slice(5,7));
       const todayColumn=current?visibleColumns.find(col=>col>0&&col<=31&&rows[0][col]===String(Number(today.slice(-2)))):undefined;
       const mergedCells=new Map();
@@ -3374,6 +3438,9 @@ function createRoomInspection(root, openInspection) {
           mergedCells.set(y+':'+x,y===ys[0]&&x===xs[0]?{height:ys.length,width:xs.length,row,col}:null);
         }
       }
+      const canvas=document.createElement('canvas').getContext('2d');
+      if(canvas)canvas.font='13px '+getComputedStyle(shiftTable).fontFamily;
+      const textWidths=new Map();
       visibleRows.forEach(index=>{
         const tr=(index<frozenRows?head:body).insertRow();
         if(index>=frozenRows && visibleColumns.every(col=>!mergedCells.has(index+':'+col) && !String(rows[index][col] ?? '').trim())) {
@@ -3393,33 +3460,22 @@ function createRoomInspection(root, openInspection) {
           if(col===todayColumn&&cell.colSpan===1&&index!==0)cell.classList.add('shift-current');
           if(value)cell.title=value;
           if(index===0&&col>0&&col<=31&&current&&value===String(Number(today.slice(-2))))cell.setAttribute('aria-current','date');
+          if(canvas && value && index>=frozenRows && col!==fixedColumn && !merge){
+            const text=String(value).trim().replace(/\s+/g,' ');
+            const available=(isNameColumn(col)?72:44)-10;
+            if(!textWidths.has(text))textWidths.set(text,canvas.measureText(text).width);
+            const width=textWidths.get(text);
+            if(width>available){
+              cell.classList.add('shift-fit-code');
+              const fitted=Math.floor(130*available/width)/10;
+              cell.style.fontSize=Math.max(8,fitted)+'px';
+              if(fitted<8)cell.addEventListener('click',()=>window.alert(cell.title));
+            }
+          }
           tr.append(cell);
         });
       });
-      shiftTable.replaceChildren(table);
-      const canvas= document.createElement('canvas').getContext('2d');
-      const firstCell=table.querySelector('tbody td:not([colspan]):not([rowspan])');
-      if(canvas && firstCell){
-        const style=getComputedStyle(firstCell);
-        const size=parseFloat(style.fontSize);
-        canvas.font=size+'px '+style.fontFamily;
-        const widths=new Map();
-        for(const cell of table.querySelectorAll('tbody td:not([colspan]):not([rowspan])')){
-          const value=cell.textContent.trim().replace(/\s+/g,' ');
-          if(!value)continue;
-          if(!widths.has(value))widths.set(value,canvas.measureText(value).width);
-          const available=44-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight)-parseFloat(style.borderRightWidth)-1;
-          if(widths.get(value)>available){
-            cell.classList.add('shift-fit-code');
-            const fitted=Math.floor(size*available/widths.get(value)*10)/10;
-            cell.style.fontSize=Math.max(8,fitted)+'px';
-            if(fitted<8)cell.addEventListener('click',()=>window.alert(cell.title));
-          }
-        }
-      }
-      const [left,top]=shiftPositions.get(activeSheet)||[0,0];
-      shiftTable.scrollLeft=left;
-      shiftTable.scrollTop=top;
+      return table;
   }
   function openScreen(name, shortcut, requestedDate, requestedIntent) {
     const opensService = name === 'attendance' || name === 'assign' || name === 'progress';
