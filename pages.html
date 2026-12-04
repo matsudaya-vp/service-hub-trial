@@ -1888,6 +1888,10 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   main.innerHTML='<p>ミーティングシートの利用にはGoogleログインが必要です。</p><a class="mh-action" href="'+meetingConnection.url+'" target="_blank" rel="noopener">担当割りアプリでGoogleログイン</a>';
  }
  let busy=false;
+ function finishBusy(){
+  busy=false;
+  queueMicrotask(()=>{if(!busy)root.dispatchEvent(new Event('assignment-idle',{bubbles:true}));});
+ }
  let revision=null;
  let savedInput='';
  let completionWrites=0;
@@ -1922,7 +1926,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   main.querySelector('[data-start]')?.focus();
  }
  function showError(error){
-  busy=false;
+  finishBusy();
   if(!session){
     root.dataset.layout='';
     renderSignIn();
@@ -1948,7 +1952,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   const scope=intent==='view'?'progress':monitor?undefined:'edit';
   return request('load',{date,scope,reuse:intent==='view'}).then(result=>{
     if ((intent==='assign'||intent==='edit') && !result.attendanceRegistered && root.closest('[data-screen]').hidden===false) {
-      busy=false;
+      finishBusy();
       openEntry('attendance','attendance',date);
       return;
     }
@@ -1976,7 +1980,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
     if(checkpoint && checkpoint.revision===revision&&checkpoint.step<units.length){
       Object.assign(state,{step:checkpoint.step,view:checkpoint.view,directReview:checkpoint.directReview,draft:structuredClone(checkpoint.assignments)});
     }
-    busy=false;
+    finishBusy();
     render();
     scheduleProgressRead();
     return true;
@@ -1991,7 +1995,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   busy=true;
   render();
   request('save',payload).then(()=>{
-    busy=false;
+    finishBusy();
     returnHome(payload.date);
   }).catch(showError);
  }
@@ -2003,7 +2007,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   busy=true;
   render();
   request('save-attendance',payload).then(()=>{
-    busy=false;
+    finishBusy();
     returnHome(payload.date);
   }).catch(showError);
  }
@@ -2476,6 +2480,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
  }
  root.demoWorkflow={
   draftsReady,
+  isBusy:()=>busy,
   open(intent,shortcut,requestedDate,requestedIntent){
    if(busy)return;
    today=meetingConnection.today();
@@ -2803,11 +2808,21 @@ function createRoomInspection(root, openInspection) {
     renderMap();
     mapTime.textContent = mapClock.format(new Date()) + ' 取得';
   }
+  let roomRead;
+  function readRoomSnapshot() {
+    if (!roomRead) roomRead = run('loadServiceHubTrial').finally(() => { roomRead = null; });
+    return roomRead;
+  }
   function refreshMap() {
     if (busy) return Promise.resolve();
     if (pendingLoad) return pendingLoad;
     syncText.textContent = '客室データを読み込んでいます。';
-    pendingLoad = run('loadServiceHubTrial').then(snapshot => {
+    const generation = writeGeneration;
+    pendingLoad = readRoomSnapshot().then(snapshot => {
+      if (generation !== writeGeneration) {
+        if (syncText.textContent === '客室データを読み込んでいます。') syncText.textContent = '';
+        return;
+      }
       applySnapshot(snapshot);
       syncText.textContent = '';
       mapError.textContent = '';
@@ -2831,7 +2846,7 @@ function createRoomInspection(root, openInspection) {
     const generation = writeGeneration;
     polling = true;
     try {
-      const snapshot = await run('loadServiceHubTrial');
+      const snapshot = await readRoomSnapshot();
       if (generation !== writeGeneration || !canPollInspection()) return;
       const unchanged = snapshot.date === date &&
         JSON.stringify(snapshot.inspectorChoices) === JSON.stringify(fields.pre.choices) &&
@@ -3371,7 +3386,12 @@ function createRoomInspection(root, openInspection) {
   }
   function fetchShiftSnapshot(id){
     if(shiftPending.has(id))return shiftPending.get(id);
+    const started=performance.now();
     const pending=pagesConnection.call('shiftSchedule',id).then(result=>{
+      if(result.months.some(item=>item.id===result.sheet?.id&&item.name==='シフト')){
+        performance.clearMeasures('shift-overview-fetch');
+        performance.measure('shift-overview-fetch',{start:started,end:performance.now()});
+      }
       const sheetId=result.sheet?.id ?? id;
       const key=JSON.stringify(result.sheet);
       const previous=shiftCache.get(sheetId);
@@ -3442,8 +3462,13 @@ function createRoomInspection(root, openInspection) {
     if(!result.sheet){shiftTable.replaceChildren();return;}
     const today=meetingConnection.today();
     if(!snapshot.table||snapshot.builtFor!==today){
+      const started=performance.now();
       snapshot.table=buildShiftTable(result,today);
       snapshot.builtFor=today;
+      if(result.months.some(item=>item.id===activeSheet&&item.name==='シフト')){
+        performance.clearMeasures('shift-overview-build');
+        performance.measure('shift-overview-build',{start:started,end:performance.now()});
+      }
     }
     if(shiftTable.firstElementChild===snapshot.table)return;
     shiftTable.replaceChildren(snapshot.table);
@@ -3534,7 +3559,18 @@ function createRoomInspection(root, openInspection) {
       });
       return table;
   }
+  let pendingScreen;
+  hub.addEventListener('assignment-idle', () => {
+    if (!pendingScreen || serviceWorkflow.isBusy()) return;
+    const destination = pendingScreen;
+    pendingScreen = null;
+    openScreen(...destination);
+  });
   function openScreen(name, shortcut, requestedDate, requestedIntent) {
+    if (serviceWorkflow.isBusy()) {
+      pendingScreen = [name, shortcut, requestedDate, requestedIntent];
+      return false;
+    }
     const opensService = name === 'attendance' || name === 'assign' || name === 'progress';
     const opensRooms = name === 'rooms' || name === 'map';
     for (const screen of screens) screen.hidden = screen.dataset.screen !== (opensService ? 'service' : opensRooms ? 'rooms' : name);
@@ -3553,13 +3589,15 @@ function createRoomInspection(root, openInspection) {
     }
   }
 
-  hub.addEventListener('assignment-entry', ({detail}) => openScreen(detail.name, undefined, detail.date, detail.intent));
+  hub.addEventListener('assignment-entry', ({detail}) => {
+    if (!pendingScreen) openScreen(detail.name, undefined, detail.date, detail.intent);
+  });
   hub.addEventListener('click', (event) => {
     const route = event.target.closest('[data-go]');
     if (route) {
       const page = route.dataset.go;
-      openScreen(page, route.dataset.homeAction);
-      if (!nav.includes(route) && !hub.querySelector('dialog[open]')) nav.find((button) => button.dataset.go === page).focus();
+      const opened = openScreen(page, route.dataset.homeAction);
+      if (opened !== false && !nav.includes(route) && !hub.querySelector('dialog[open]')) nav.find((button) => button.dataset.go === page).focus();
     }
   });
   renderHome();
