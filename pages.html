@@ -198,8 +198,8 @@
   }
   @container mh-home (min-width: 540px) {
     #matsudaya-service-hub .mh-home-body {
-      flex: 1; grid-template-columns: minmax(0, .9fr) minmax(0, 1.2fr);
-      align-content: space-evenly;
+      flex: 1; grid-template-columns: minmax(0, 1fr);
+      align-content: start;
     }
   }
   @container mh-home (540px <= width < 620px) {
@@ -258,6 +258,15 @@
   }
   #matsudaya-service-hub .mh-attendance dl > div + div { border-top: 1px solid var(--line); }
   #matsudaya-service-hub .mh-attendance dt { color: var(--sub); font-size: 14px; font-weight: 700; }
+  @container mh-home (min-width: 620px) {
+    #matsudaya-service-hub .mh-attendance dl {
+      grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+      grid-template-rows: repeat(3, auto);
+      grid-auto-flow: column;
+      column-gap: 24px;
+    }
+    #matsudaya-service-hub .mh-attendance dl > div:nth-child(4) { border-top: 0; }
+  }
   #matsudaya-service-hub .mh-attendance dd { min-width: 0; font-size: 20px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
   #matsudaya-service-hub .mh-home-pencil {
     display: inline-grid; place-items: center; flex: none;
