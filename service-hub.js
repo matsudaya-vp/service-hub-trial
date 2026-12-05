@@ -1,0 +1,2500 @@
+const pagesConnection = (() => {
+  const api = 'https://script.google.com/macros/s/AKfycbwOqDZPplQZyrRVHhJEohcQK3MwZC9UJndsMUHNQstGUD4VLJUM9PobHQmufc62Ycsf5A/exec?hubApi=1';
+  const authUrl = 'https://script.google.com/macros/s/AKfycbwqC986zCD0MRy6izxeNr2zl03Ds5YDGDk9Rq283LaHIMw3SqN4tklOcuVOwgXk3nAZoQ/exec';
+  const sessionKey = 'matsudaya-rooms-session';
+  const proofKey = 'matsudaya-rooms-proof';
+  const login = document.getElementById('hub-pages-login');
+  const logout = document.getElementById('hub-pages-logout');
+  const status = document.getElementById('hub-pages-status');
+  const alert = document.getElementById('hub-pages-alert');
+  const hex = bytes => Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+  let session = localStorage.getItem(sessionKey);
+  function showStatus(message) {
+    status.textContent = message;
+    login.hidden = !!session;
+    logout.hidden = !session;
+    alert.hidden = !!session;
+  }
+  async function send(action, payload = {}, onTiming) {
+    const started = onTiming ? performance.now() : 0;
+    const result = await fetch(api, {
+      method: 'POST', credentials: 'omit', cache: 'no-store', redirect: 'follow',
+      headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+      body: JSON.stringify({ action, ...payload })
+    });
+    const receivedHeaders = onTiming ? performance.now() : 0;
+    const reply = await result.json();
+    if (onTiming) onTiming({ wait: receivedHeaders - started, body: performance.now() - receivedHeaders });
+    if (!reply.ok) {
+      if (reply.auth) {
+        session = null;
+        localStorage.removeItem(sessionKey);
+        showStatus('Googleで接続し直してください。');
+      }
+      const error = new Error(reply.message || '客室台帳に接続できませんでした。');
+      error.accessDenied = reply.auth || reply.accessDenied ||
+        (action === 'shiftSchedule' && reply.message === 'このGoogleアカウントにはシフト表の閲覧権限がありません。');
+      throw error;
+    }
+    return reply.data;
+  }
+  login.addEventListener('click', async () => {
+    login.disabled = true;
+    try {
+      const proof = hex(crypto.getRandomValues(new Uint8Array(32)));
+      const challenge = hex(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(proof))));
+      localStorage.setItem(proofKey, JSON.stringify({ proof, challenge, expires: Date.now() + 600000 }));
+      location.assign(authUrl + '?view=service-hub-auth&challenge=' + challenge);
+    } catch {
+      showStatus('Google認証画面を開けませんでした。');
+      login.disabled = false;
+    }
+  });
+  logout.addEventListener('click', async () => {
+    logout.disabled = true;
+    try {
+      if (session) await send('logout', { session });
+    } finally {
+      localStorage.removeItem(sessionKey);
+      location.reload();
+    }
+  });
+  async function connect() {
+    const grant = /^#grant=([a-f0-9]{64})\.([a-f0-9]{64})$/.exec(location.hash);
+    if (!grant) {
+      showStatus(session ? '接続済み' : '客室点検・全館状況を使うにはGoogleで接続してください。');
+      return;
+    }
+    history.replaceState(null, '', location.pathname + location.search);
+    login.disabled = true;
+    showStatus('Google認証を確認しています…');
+    try {
+      const pending = JSON.parse(localStorage.getItem(proofKey) || 'null');
+      if (!pending || pending.challenge !== grant[2] || Date.now() > pending.expires) throw new Error();
+      localStorage.removeItem(proofKey);
+      session = await send('redeem', { grant: grant[1], proof: pending.proof });
+      localStorage.setItem(sessionKey, session);
+      showStatus('接続済み');
+    } catch {
+      showStatus('接続できませんでした。「Googleで接続」から開き直してください。');
+    } finally {
+      login.disabled = false;
+    }
+  }
+  const ready = connect();
+  return {
+    async isConnected() {
+      await ready;
+      return !!session;
+    },
+    async importSetSheet() {
+      const snapshot = await this.call('load');
+      if (!window.confirm(snapshot.date + 'のセット表を読み込みます。客室点検のチェックや備考などは初期化されます。実行しますか？')) return null;
+      return send('importSetSheet', {session, confirmed:true, date:snapshot.date, version:snapshot.version});
+    },
+    async call(action, edit, onTiming) {
+      await ready;
+      if (!session) throw new Error('「セッティング」で「Googleで接続」を押してください。');
+      try {
+        return await send(action, { session, edit }, onTiming);
+      } catch (error) {
+        if (error instanceof TypeError || error instanceof SyntaxError) {
+          throw new Error('客室台帳に接続できませんでした。通信状況を確認してください。');
+        }
+        throw error;
+      }
+    }
+  };
+})();
+
+const meetingConnection = (() => {
+  const api = 'https://script.google.com/macros/s/AKfycbzhoY6tIEZzFpPAONzfDnn7F7PFu06o_xPqfCq3Ot_ereBqryArSwYlnes2JJELm_Id0Q/exec';
+  const registrationKey = 'service-assignment-registration';
+  const url = 'https://matsudaya-vp.github.io/service-assignment/';
+  const dateFormat = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit'
+  });
+  function today() {
+    const parts = Object.fromEntries(dateFormat.formatToParts(Date.now()).map(({type,value})=>[type,value]));
+    return parts.year + '-' + parts.month + '-' + parts.day;
+  }
+  function registration() {
+    try {
+      const value = JSON.parse(localStorage.getItem(registrationKey) || 'null');
+      return typeof value?.session === 'string' && value.expires > Date.now() ? value : null;
+    } catch { return null; }
+  }
+  async function request(action, payload) {
+    const active = registration();
+    if (!active) throw new Error('担当割りアプリでGoogleログインしてください。');
+    const response = await fetch(api, {
+      method:'POST', credentials:'omit', cache:'no-store', referrerPolicy:'no-referrer',
+      body: JSON.stringify({action, payload, session:active.session}), signal:AbortSignal.timeout(30000)
+    });
+    if (!response.ok) throw new Error('ミーティングシートに接続できませんでした。');
+    const reply = await response.json();
+    if (registration()?.session === active.session) {
+      if (reply.code === 'SIGN_IN') localStorage.removeItem(registrationKey);
+      else if (reply.registration) localStorage.setItem(registrationKey, JSON.stringify(reply.registration));
+    }
+    if (!reply.ok) throw new Error(reply.message || 'ミーティングシートの操作を完了できませんでした。');
+    return reply.data;
+  }
+  return { today, registration, registrationKey, request, url };
+})();
+
+const hubDemoToday = meetingConnection.today();
+const hubDemoRokuyo = {};
+const hubDateFormatter = new Intl.DateTimeFormat('ja-JP', {
+  timeZone: 'Asia/Tokyo', year: 'numeric', month: 'numeric', day: 'numeric', weekday: 'short'
+});
+function setHubDate(element, date) {
+  const parts = Object.fromEntries(hubDateFormatter.formatToParts(new Date(date + 'T12:00:00+09:00'))
+    .map(({type, value}) => [type, value]));
+  const rokuyo = element.nextElementSibling;
+  rokuyo.textContent = hubDemoRokuyo[date] ?? '';
+  rokuyo.hidden = !rokuyo.textContent;
+  element.dateTime = date;
+  element.textContent = `${parts.year}年${parts.month}月${parts.day}日（${parts.weekday}）`;
+}
+
+const hubWeatherDay = new Intl.DateTimeFormat('sv-SE', {timeZone:'Asia/Tokyo', year:'numeric', month:'2-digit', day:'2-digit'});
+let hubForecast = null;
+let hubForecastError = false;
+function renderHubForecast(root) {
+  const now = new Date();
+  for (const item of root.querySelectorAll('[data-weather-day]')) {
+    const date = hubWeatherDay.format(new Date(now.getTime()+Number(item.dataset.weatherDay)*86400000));
+    const text = hubForecast?.get(date);
+    const primary = text?.match(/晴れ|晴|くもり|曇り|曇|雨|雪/)?.[0];
+    const icon = ({晴れ:'☀️',晴:'☀️',くもり:'☁️',曇り:'☁️',曇:'☁️',雨:'☔',雪:'❄️'})[primary];
+    const label = text || (hubForecast || hubForecastError ? '取得できません' : '取得中');
+    const link = item.closest('a');
+    item.textContent = icon || (text ? 'ℹ️' : hubForecast || hubForecastError ? '—' : '…');
+    link.title = label;
+    link.setAttribute('aria-label', link.querySelector('b').textContent + 'の天気 ' + label + '。気象庁の予報を開く');
+  }
+}
+async function loadHubForecast() {
+  try {
+    const response = await fetch('https://www.jma.go.jp/bosai/forecast/data/forecast/350000.json', {
+      signal:AbortSignal.timeout(10000), cache:'no-cache'
+    });
+    if (!response.ok) throw new Error('Forecast unavailable');
+    const forecast=await response.json();
+    const series=forecast[0].timeSeries.find(item=>item.areas.some(area=>area.area.code==='350020'&&Array.isArray(area.weathers)));
+    const area=series.areas.find(item=>item.area.code==='350020');
+    hubForecast=new Map(series.timeDefines.map((date,index)=>[
+      hubWeatherDay.format(new Date(date)), area.weathers[index]?.replace(/\s+/g,'')
+    ]));
+    hubForecastError=false;
+  } catch {
+    hubForecastError=true;
+  }
+  renderHubForecast(document);
+}
+void loadHubForecast();
+window.setInterval(loadHubForecast, 15*60*1000);
+
+function mountHubDateBand(header, title, date = hubDemoToday) {
+  const band = document.getElementById('mh-date-band-template').content.firstElementChild.cloneNode(true);
+  renderHubForecast(band);
+  band.querySelector('.mh-page-name').textContent = title;
+  setHubDate(band.querySelector('.mh-target-date'), date);
+  header.prepend(band);
+  return band;
+}
+
+window.mountAssignmentOverview = function (host, initial, hooks) {
+  let snapshot = initial;
+  let editing = null;
+  let saving = false;
+  const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, char =>
+    ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[char]);
+  const today = () => meetingConnection.today();
+  const writable = () => snapshot.date >= today();
+  const hiddenTaskId = "task-13";
+  const primaryTasks = snapshot.tasks.filter(task => task.id.startsWith("task-") && task.id !== hiddenTaskId);
+  host.innerHTML = '<div class="ap-app"><div class="ap-header"><header class="mh-date-band"></header>' +
+    '<div class="ap-nav"><span class="ap-date-context" hidden></span><div class="ap-days" role="group" aria-label="表示する日付"></div>' +
+    '<div class="ap-action-slot"><button type="button" data-overview-action="edit">担当を修正</button><span class="ap-read-only" hidden>閲覧専用</span></div></div></div>' +
+    '<div class="ap-body aw-edit-body"></div><div class="ap-status"><span id="aw-completion-count"></span><span id="aw-completion-status" role="status"></span></div>' +
+    '<dialog class="ap-dialog" aria-labelledby="overview-text-title"><h3 id="overview-text-title"></h3>' +
+    '<p data-overview-full></p><form method="dialog" data-overview-read><div class="ap-dialog-actions"><button>閉じる</button></div></form>' +
+    '<form data-overview-form hidden><label for="overview-text-input">本文</label><textarea id="overview-text-input" rows="6"></textarea>' +
+    '<p data-overview-error role="alert"></p><div class="ap-dialog-actions"><button type="button" data-overview-cancel>キャンセル</button><button class="ap-save-text">保存</button></div></form></dialog></div>';
+  const element = host.querySelector(".ap-app");
+  const band = mountHubDateBand(element.querySelector(".ap-header > .mh-date-band"), "担当・進捗", snapshot.date);
+  const targetDate = band.querySelector(".mh-target-date");
+  const body = element.querySelector(".ap-body");
+  const dialog = element.querySelector("dialog");
+  const form = dialog.querySelector("[data-overview-form]");
+  const input = form.querySelector("textarea");
+
+  function personNames(value) {
+    const names = [value?.main, value?.sub].filter(name => name && !["ーー","－－","--"].includes(name));
+    return names.length ? names.map(name => '<span' + (name === '未割当' ? ' class="aw-unassigned"' : '') + '>' + escapeHtml(name) + '</span>').join('<span aria-hidden="true">／</span>') : '<span class="ap-note">ーー</span>';
+  }
+
+  function check(id, label) {
+    if (!Object.hasOwn(snapshot.completion, id)) return "";
+    const checked = snapshot.completion[id];
+    if (!writable()) return '<span class="ap-note" aria-label="' + escapeHtml(label) + (checked ? ' 完了">済' : ' 未完了">未') + '</span>';
+    return '<label class="ap-check"><input type="checkbox" data-completion="' + id + '" aria-label="' + escapeHtml(label) + 'の完了"' + (checked ? " checked" : "") + '></label>';
+  }
+
+  function done(id) { return snapshot.completion[id] ? ' class="aw-completion-done"' : ""; }
+
+  function field(id) {
+    if (id.startsWith("handover-")) {
+      const note = snapshot.handover.find(row => row.id === id);
+      return {label:"申し送り事項 " + (Number(id.split("-")[1]) + 1), text:note?.text ?? ""};
+    }
+    return {label:(snapshot.tasks.find(task => task.id === id)?.name ?? "") + "の特記事項", text:snapshot.notes[id] ?? ""};
+  }
+
+  function textCell(id) {
+    const {text, label} = field(id);
+    const preview = text ? '<button type="button" class="ap-detail" data-overview-read-text="' + id + '">' + escapeHtml(text.replace(/\r?\n/g," ")) + '</button>' : '<span class="ap-note">—</span>';
+    const pencil = writable() ? '<button type="button" class="ap-pencil" data-overview-edit-text="' + id + '" aria-label="' + escapeHtml(label) + 'を編集"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 4 4M4 20l1-5L16 4a2.8 2.8 0 0 1 4 4L9 19z"/></svg></button>' : "";
+    return '<div class="ap-text-field">' + preview + pencil + '</div>';
+  }
+
+  function taskTable() {
+    const rows = primaryTasks.map(task => {
+      return '<tr data-completion-item="' + task.id + '"' + done(task.id) + '><th scope="row">' + escapeHtml(task.name) +
+        '</th><td class="ap-names">' + personNames(snapshot.assignments[task.id]) + '</td><td>' + textCell(task.id) +
+        '</td><td class="ap-check-cell">' + check(task.id,task.name) + '</td></tr>';
+    }).join("");
+    return '<section><table class="ap-tasks" aria-label="日次業務"><colgroup><col><col><col><col></colgroup>' +
+      '<thead><tr><th scope="col" class="ap-table-title" aria-label="業務">日次業務</th><th scope="col">担当者</th><th scope="col">特記事項</th><th scope="col" class="ap-completion-heading">完了</th></tr></thead><tbody>' + rows + '</tbody></table></section>';
+  }
+
+  function floorTable() {
+    const headers = [[27,"リネン"],[34,"ベッドメイク"],[41,"客室点検"]]
+      .filter(([column])=>snapshot.tasks.some(task=>task.id.startsWith("floor-")&&task.id.endsWith("-"+column)));
+    if (!headers.length) return "";
+    const rows = [13,14,15,16,17,18].map((row, index) => '<tr><th scope="row">' + (index+1) + '階</th>' +
+      headers.map(([column]) => {
+        const id = "floor-" + row + "-" + column;
+        const name = snapshot.tasks.find(task => task.id === id)?.name ?? "";
+        return '<td data-completion-item="' + id + '"' + done(id) + '><div class="ap-floor-person"><span class="ap-names">' +
+          personNames(snapshot.assignments[id]) + '</span>' + check(id,name) + '</div></td>';
+      }).join("") + '</tr>').join("");
+    return '<section><table class="ap-floor" aria-label="担当"><colgroup><col>' + '<col>'.repeat(headers.length) + '</colgroup>' +
+      '<thead><tr><th scope="col" class="ap-table-title" aria-label="階">担当</th>' +
+      headers.map(([,label])=>'<th scope="col">'+label+'</th>').join("") + '</tr></thead><tbody>' + rows + '</tbody></table></section>';
+  }
+
+  function smallTable(title, prefix, completion) {
+    const list = snapshot.tasks.filter(task => task.id.startsWith(prefix));
+    if (!list.length) return "";
+    const rows = list.map(task => '<tr data-completion-item="' + task.id + '"' + done(task.id) + '><th scope="row">' +
+      escapeHtml(task.name) + '</th><td class="ap-names">' + personNames(snapshot.assignments[task.id]) + '</td>' +
+      (completion ? '<td class="ap-check-cell">' + check(task.id,task.name) + '</td>' : "") + '</tr>').join("");
+    return '<section><table class="ap-small ' + (completion ? 'ap-clean' : '') + '" aria-label="' + title + '">' +
+      '<colgroup><col><col>' + (completion ? '<col>' : '') + '</colgroup><thead><tr><th scope="col" class="ap-table-title" aria-label="業務">' + title + '</th><th scope="col">担当者</th>' +
+      (completion ? '<th scope="col" class="ap-completion-heading">完了</th>' : "") + '</tr></thead><tbody>' + rows + '</tbody></table></section>';
+  }
+
+  function render() {
+    element.dataset.day = snapshot.date < today() ? "yesterday" : snapshot.date === today() ? "today" : "tomorrow";
+    const index = snapshot.dates.indexOf(snapshot.date);
+    const {schedule} = snapshot;
+    const history = schedule?.history;
+    const mode = schedule?.modes[snapshot.date];
+    const labels = [schedule && schedule.previous !== schedule.yesterday ? "前営業日" : "昨日","本日","明日"];
+    const label = labels[index] ?? (snapshot.date === history?.first ? "休館初日" : snapshot.date === schedule?.reopening ? "営業再開日" : "対象日");
+    const shortDate = date=>new Intl.DateTimeFormat("ja-JP",{timeZone:"Asia/Tokyo",month:"numeric",day:"numeric",weekday:"short"}).format(new Date(date+"T12:00:00+09:00"));
+    setHubDate(targetDate, snapshot.date);
+    const context = element.querySelector('.ap-date-context');
+    context.textContent = mode === 'closed' ? '休館日・業務なし' : index < 0 ? label : '';
+    context.hidden = !context.textContent;
+    element.querySelector(".ap-days").innerHTML = snapshot.dates.map((date,index) =>
+      '<button type="button" data-overview-day="' + date + '" aria-pressed="' + (date === snapshot.date) + '">' + labels[index] + '</button>').join("");
+    element.querySelector('[data-overview-action="edit"]').hidden = !writable() || mode === "closed";
+    element.querySelector('.ap-read-only').hidden = writable();
+    const status = element.querySelector("#aw-completion-count");
+    if (mode === "closed") {
+      body.innerHTML = '<p>この日の業務はありません。</p>';
+      status.textContent = "";
+      return;
+    }
+    let historyBar = "";
+    if (history && (snapshot.date === schedule.previous || snapshot.date === history.first)) {
+      const showingFirst = snapshot.date === history.first;
+      const period = history.first === history.last
+        ? "休館日 " + shortDate(history.first)
+        : "連続休館 " + shortDate(history.first) + "〜" + shortDate(history.last);
+      historyBar = '<div class="ap-closure-history"><strong>' + period +
+        '</strong><button type="button" data-overview-day="' + (showingFirst ? schedule.previous : history.first) + '">' +
+        (showingFirst ? '前営業日へ戻る ' + shortDate(schedule.previous) : '休館初日の記録を見る ' + shortDate(history.first)) + '</button></div>';
+    }
+    const notes = snapshot.handover.filter(note => note.text.trim())
+      .map(note => '<tr><td>' + textCell(note.id) + '</td></tr>').join('') ||
+      '<tr><td><div class="ap-text-field"><span class="ap-note">申し送り事項なし</span></div></td></tr>';
+    const shifts = ["早番","遅出","中抜","9時出","午前休","午後休"].map((label,index) => {
+      const names = snapshot.attendance[index] ?? [];
+      return '<div><dt>' + label + '</dt><dd>' + (names.length ?
+        names.map(name => '<span>' + escapeHtml(name) + '</span>').join(" ") : '<span class="ap-note">ーー</span>') + '</dd></div>';
+    }).join("");
+    body.innerHTML = historyBar + '<div class="ap-overview"><section class="ap-handoff"><h3 class="ap-section-title">申し送り</h3><table>' +
+      '<tbody>' + notes + '</tbody></table></section>' +
+      '<section><h3 class="ap-section-title">出勤者</h3><dl class="ap-shifts">' + shifts + '</dl></section></div>' +
+      '<div class="ap-layout">' + taskTable() + '<div class="ap-side">' + floorTable() +
+      '<div class="ap-pair">' + smallTable("清掃業務","clean-",true) + smallTable("共通業務","common-",false) + '</div></div></div>';
+    const values = snapshot.tasks.flatMap(({id}) => Object.hasOwn(snapshot.completion,id) ? [snapshot.completion[id]] : []);
+    status.textContent = "完了 " + values.filter(Boolean).length + " / " + values.length + "件";
+    if (window.lucide) window.lucide.createIcons({ attrs: { width: 16, height: 16, 'stroke-width': 1.5 } });
+  }
+
+  function openText(id, edit) {
+    const current = field(id);
+    editing = edit ? {id,previous:current.text,date:snapshot.date} : null;
+    dialog.querySelector("h3").textContent = current.label + (edit ? "を編集" : "");
+    form.hidden = !edit;
+    dialog.querySelector("[data-overview-read]").hidden = edit;
+    dialog.querySelector("[data-overview-full]").hidden = edit;
+    dialog.querySelector("[data-overview-full]").textContent = current.text;
+    dialog.querySelector("[data-overview-error]").textContent = "";
+    input.value = current.text;
+    dialog.showModal();
+    if (edit) input.focus();
+  }
+
+  element.addEventListener("click", event => {
+    const day = event.target.closest("[data-overview-day]");
+    const action = event.target.closest("[data-overview-action]")?.dataset.overviewAction;
+    const edit = event.target.closest("[data-overview-edit-text]");
+    const read = event.target.closest("[data-overview-read-text]");
+    if (saving) return;
+    if (day && day.dataset.overviewDay !== snapshot.date) hooks.onDate(day.dataset.overviewDay);
+    if (action === "edit") hooks.onEdit();
+    if (edit && writable()) openText(edit.dataset.overviewEditText,true);
+    if (read) openText(read.dataset.overviewReadText,false);
+    if (event.target.closest("[data-overview-cancel]")) dialog.close();
+  });
+  dialog.addEventListener("cancel", event => { if (saving) event.preventDefault(); });
+  dialog.addEventListener("close", () => { editing = null; hooks.onEditorClose(); });
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (saving || !editing) return;
+    const current = editing;
+    setSaving(true);
+    try {
+      const result = await hooks.saveText({...current,text:input.value});
+      if (current.id.startsWith("handover-")) snapshot.handover.find(note => note.id === current.id).text = result.text;
+      else snapshot.notes[current.id] = result.text;
+      dialog.close();
+      render();
+      element.querySelector("#aw-completion-status").textContent = "保存済";
+      element.querySelector('[data-overview-edit-text="' + current.id + '"]')?.focus({preventScroll:true});
+    } catch (error) {
+      dialog.querySelector("[data-overview-error]").textContent = error.message || "保存できませんでした。";
+    } finally {
+      setSaving(false);
+      hooks.onEditorClose();
+    }
+  });
+
+  function setSaving(value) {
+    saving = value;
+    element.querySelectorAll("input,button,textarea").forEach(control => control.disabled = value);
+  }
+
+  render();
+  return {
+    element, setSaving,
+    isEditing: () => dialog.open,
+    update(next) {snapshot = next; render();}
+  };
+};
+
+
+(()=>{
+ const root=document.getElementById('assignee-wizard');const data=JSON.parse(document.getElementById('aw-source').textContent);const removedTasks=new Set(["task-13","task-17","task-18"]);const allTasks=data.tasks.filter(task=>!removedTasks.has(task.id));let tasks=allTasks;const empty=()=>Object.fromEntries(tasks.map(t=>[t.id,{main:'ーー',sub:'ーー'}]));
+ const groups=['ミーティング前の業務','共通業務','リネン','ベッドメイク','客室点検','清掃業務'];
+ const makeUnits=()=>groups.flatMap(group=>{
+  const items=tasks.filter(task=>task.group===group);
+  if(items[0]?.id.startsWith('floor-'))return [{name:group,group:'フロア別',items}];
+  return items.map(task=>({name:task.name,group,items:[task]}));
+ });
+ let units=makeUnits();
+ const shifts=['早番','遅出','中抜','9時出','午前休','午後休','フロント'];
+ const frontIndex=shifts.length-1;
+ const rosterForShift=index=>index===frontIndex?data.front:data.people;
+ const emptyAttendance=()=>shifts.map(()=>[]);
+ let activeShift=0;
+ const unassignedValue='未割当';
+ const isUnassigned=person=>!person||['ーー','－－','--',unassignedValue].includes(person);
+ const personHTML=person=>person===unassignedValue?'<span class="aw-unassigned">未割当</span>':esc(person);
+ const availablePeople=()=>['ーー',...data.people.filter(person=>state.attendance.slice(0,frontIndex).some(list=>list.includes(person)))];
+ let target=null;
+ let state={step:0,view:'start',date:null,draft:empty(),attendance:emptyAttendance(),saved:null};
+ const esc=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ const wizardHeader=root.querySelector(':scope > .mh-wizard-header');
+ const band=mountHubDateBand(wizardHeader,'出勤者');
+ const main=root.querySelector('#aw-content');const date=band.querySelector('.mh-target-date');const status=root.querySelector('#aw-status');
+ const headerTitle=root.querySelector('#aw-header-title');
+ const pageName=band.querySelector('.mh-page-name');
+ const headerActions=root.querySelector('#aw-header-actions');
+ const returnDialog=root.querySelector('#aw-return-dialog');
+ const attendanceImpact=root.querySelector('#aw-attendance-impact');
+ const storageError=root.querySelector('[data-aw-storage-error]');
+ let monitor=false;
+ let session=Boolean(meetingConnection.registration());
+ let today=meetingConnection.today();
+ const records=Object.create(null);
+ let homeError='';
+ let homeRecord;
+ let homeRequest;
+ const progressCache=new Map();
+ const progressRequests=new Map();
+ let editPrefetch;
+ function readEdit(date){
+  const identity=meetingConnection.registration()?.session;
+  if(!identity||date!==meetingConnection.today())return meetingConnection.request('load',{date,scope:'edit'});
+  if(editPrefetch?.date===date&&editPrefetch.identity===identity&&
+     (editPrefetch.at===undefined||Date.now()-editPrefetch.at<15000)){
+    return editPrefetch.promise.then(data=>structuredClone(data));
+  }
+  const entry={date,identity};
+  editPrefetch=entry;
+  entry.promise=meetingConnection.request('load',{date,scope:'edit'}).then(data=>{
+    entry.at=Date.now();
+    return data;
+  }).catch(error=>{
+    if(editPrefetch===entry)editPrefetch=undefined;
+    throw error;
+  });
+  return entry.promise.then(data=>structuredClone(data));
+ }
+ function readProgress(date,reuse){
+  const identity=meetingConnection.registration()?.session;
+  const cached=progressCache.get(date);
+  if(identity&&reuse&&cached?.identity===identity&&Date.now()-cached.at<15000)return Promise.resolve(structuredClone(cached.data));
+  const running=progressRequests.get(date);
+  if(identity&&running?.identity===identity)return running.promise.then(data=>structuredClone(data));
+  const promise=meetingConnection.request('load',{date,scope:'progress'}).then(data=>{
+   if(identity&&progressRequests.get(date)?.promise===promise){
+    if(progressCache.size>=8)progressCache.delete(progressCache.keys().next().value);
+    progressCache.set(date,{identity,at:Date.now(),data});
+   }
+   return data;
+  }).finally(()=>{if(progressRequests.get(date)?.promise===promise)progressRequests.delete(date);});
+  progressRequests.set(date,{identity,promise});
+  return promise.then(data=>structuredClone(data));
+ }
+ const draftByDate=new Map();
+ const failedWrites=new Set();
+ const previewStorage=typeof window.openai?.setWidgetState==='function';
+ const storedDays=new Map();
+ const pendingDays=new Set();
+ let previewWrite=Promise.resolve();
+ const draftDb=previewStorage?null:new Promise((resolve,reject)=>{
+  const open=indexedDB.open('matsudaya-service-hub-meeting-v1',1);
+  open.onupgradeneeded=()=>open.result.createObjectStore('assignments',{keyPath:'date'});
+  open.onsuccess=()=>resolve(open.result);
+  open.onerror=()=>reject(open.error);
+  open.onblocked=()=>reject(new Error('下書きの保存先を開けませんでした。'));
+ });
+ function draftStorage(mode,operation){
+  return draftDb.then(db=>new Promise((resolve,reject)=>{
+   const transaction=db.transaction('assignments',mode);
+   const request=operation(transaction.objectStore('assignments'));
+   transaction.oncomplete=()=>resolve(request.result);
+   transaction.onabort=()=>reject(transaction.error);
+  }));
+ }
+ function restoreStoredDays(entries){
+  if(!Array.isArray(entries))return;
+  for(const {date,draft} of entries){
+   if(date>=meetingConnection.today() && draft && !pendingDays.has(date)) draftByDate.set(date,draft);
+  }
+ }
+ const previewDays=snapshot=>snapshot?.privateContent?.assignmentDays;
+ if(previewStorage)window.addEventListener('openai:set_globals',event=>{
+  restoreStoredDays(previewDays(event.detail?.globals?.widgetState));
+ });
+ const draftsReady=previewStorage?Promise.resolve().then(()=>restoreStoredDays(previewDays(window.openai.widgetState))):
+  new Promise(resolve=>{
+   const timeout=setTimeout(()=>resolve(false),1800);
+   draftStorage('readonly',store=>store.getAll()).then(entries=>{
+    clearTimeout(timeout);
+    resolve(entries);
+   },()=>{clearTimeout(timeout);resolve(false);});
+  }).then(entries=>{
+   deviceStorageReady=Array.isArray(entries);
+   restoreStoredDays(entries);
+  });
+ let deviceStorageReady=false;
+ function updateStorageNotice(){
+  const failed=currentEntry==='assign'&&
+    (state.date?failedWrites.has(state.date):failedWrites.size>0);
+  storageError.hidden=!failed;
+  storageError.textContent=failed?'端末に保存できませんでした。入力はこのページを開いている間は保持されます。':'';
+ }
+ function persistDate(date){
+  const entry=structuredClone({date,draft:draftByDate.get(date)??null});
+  pendingDays.add(date);
+  let write;
+  if(previewStorage){
+   storedDays.set(date,entry);
+   const snapshot={privateContent:{assignmentDays:[...storedDays.values()]}};
+   write=previewWrite.catch(()=>{}).then(()=>window.openai.setWidgetState(snapshot));
+   previewWrite=write;
+  }else{
+   write=deviceStorageReady?draftStorage('readwrite',store=>store.put(entry)):Promise.reject(new Error('端末保存が利用できません。'));
+  }
+  void write.then(()=>{
+   failedWrites.delete(date);
+   updateStorageNotice();
+  },()=>{
+   failedWrites.add(date);
+   updateStorageNotice();
+  });
+ }
+ function checkpointAssignment(){
+  draftByDate.set(state.date,structuredClone({revision,step:state.step,view:state.view,directReview:state.directReview,assignments:state.draft}));
+  persistDate(state.date);
+ }
+ function affectedAssignments(before,after,assignments){
+  const nextPeople=new Set(after.slice(0,frontIndex).flat());
+  const removed=new Set(before.slice(0,frontIndex).flat().filter(person=>!nextPeople.has(person)));
+  return Object.entries(assignments).flatMap(([id,value])=>['main','sub']
+    .filter(role=>removed.has(value[role])).map(role=>({id,role,person:value[role]})));
+ }
+ async function request(action,payload){
+  session=Boolean(meetingConnection.registration());
+  try {
+   if(action==='save'||action==='save-attendance'){
+    if(editPrefetch?.date===payload.date)editPrefetch=undefined;
+    const loaded=records[payload.date];
+    if(!loaded || loaded.revision!==payload.revision) throw new Error('担当データを読み直してください。');
+    const attendance=payload.attendance??loaded.attendance;
+    const assignments=structuredClone(payload.assignments??loaded.assignments);
+    if(action==='save-attendance'){
+     for(const {id,role} of affectedAssignments(loaded.attendance,attendance,assignments)) assignments[id][role]=unassignedValue;
+    }
+    const sheetAssignments=Object.fromEntries(Object.entries(assignments).map(([id,{main,sub}])=>[
+     id,{main:isUnassigned(main)?'ーー':main,sub:isUnassigned(sub)?'ーー':sub}
+    ]));
+    const existingShifts=[...attendance.slice(0,4),attendance[frontIndex]];
+    const halfDay=attendance.slice(4,frontIndex);
+    if(halfDay.some(names=>names.length)&&!Array.isArray(loaded.halfDay)){
+      throw new Error('半日休に対応した出勤者データを読み直してください。');
+    }
+    const result=await meetingConnection.request('save',{date:payload.date,revision:payload.revision,
+      attendance:existingShifts,halfDay,assignments:sheetAssignments,attendanceOpenedOn:payload.attendanceOpenedOn});
+    if(action==='save') draftByDate.delete(payload.date);
+    else {
+     const checkpoint=draftByDate.get(payload.date);
+     if(checkpoint?.revision===payload.revision){
+      const adjusted=structuredClone(checkpoint.assignments);
+      for(const {id,role} of affectedAssignments(loaded.attendance,attendance,adjusted)) adjusted[id][role]=unassignedValue;
+      draftByDate.set(payload.date,{...checkpoint,revision:result.revision,assignments:adjusted});
+     }
+    }
+    Object.assign(loaded,{attendance,halfDay,assignments,revision:result.revision});
+    if(editPrefetch?.date===payload.date)editPrefetch=undefined;
+    progressCache.delete(payload.date);
+    progressRequests.delete(payload.date);
+    persistDate(payload.date);
+    return result;
+   }
+   const result=action==='load'&&payload.scope==='progress'
+    ? await readProgress(payload.date,payload.reuse)
+    : action==='load'&&payload.scope==='edit' ? await readEdit(payload.date)
+    : await meetingConnection.request(action,payload);
+   if(['text','completion'].includes(action)){
+    if(editPrefetch?.date===payload.date)editPrefetch=undefined;
+    progressCache.delete(payload.date);
+    progressRequests.delete(payload.date);
+   }
+   if(action!=='load')return result;
+   const attendance=[...result.attendance.slice(0,4),...(result.halfDay??[[],[]]),result.attendance[4]];
+   const normalized={...result,attendance,attendanceRegistered:attendance.some(list=>list.length>0)};
+   if(payload.scope!=='progress') records[payload.date]=normalized;
+   return normalized;
+  } finally {
+   session=Boolean(meetingConnection.registration());
+  }
+ }
+ function renderSignIn(){
+  main.innerHTML='<p>ミーティングシートの利用にはGoogleログインが必要です。</p><a class="mh-action" href="'+meetingConnection.url+'" target="_blank" rel="noopener">担当割りアプリでGoogleログイン</a>';
+ }
+ let busy=false;
+ function finishBusy(){
+  busy=false;
+  queueMicrotask(()=>{if(!busy)root.dispatchEvent(new Event('assignment-idle',{bubbles:true}));});
+ }
+ let revision=null;
+ let savedInput='';
+ let completionWrites=0;
+ let completionVersion=0;
+ let refreshingList=false;
+ let overviewUI=null;
+ const progressInterval=15000;
+ let progressTimer;
+ let nextProgressAt=0;
+ let discardAction;
+ const inputSnapshot=()=>JSON.stringify([state.attendance,state.draft]);
+ function hasUncheckpointedInput(){
+  const checkpoint=currentEntry==='assign'&&draftByDate.get(state.date);
+  return checkpoint && checkpoint.revision===revision
+   ? JSON.stringify(state.draft)!==JSON.stringify(checkpoint.assignments)
+   : inputSnapshot()!==savedInput;
+ }
+ const homeButton='<button type="button" data-action="home">トップへ戻る</button>';
+ function confirmDiscard(text, action){
+  discardAction=action;
+  returnDialog.querySelector('p').textContent=text;
+  returnDialog.showModal();
+ }
+ function returnHome(savedPickerDate){
+  state={step:0,view:'start',date:null,draft:empty(),attendance:emptyAttendance(),saved:null,savedPickerDate};
+  savedInput='';
+  revision=null;
+  target=null;
+  activeShift=0;
+  scheduleProgressRead();
+  render();
+  main.querySelector('[data-start]')?.focus();
+ }
+ function showError(error){
+  finishBusy();
+  if(!session){
+    root.dataset.layout='';
+    renderSignIn();
+  }
+  else render();
+  const alert=document.createElement('p');
+  alert.className='aw-error';
+  alert.setAttribute('role','alert');
+  alert.textContent=error?.message||'通信に失敗しました。再度お試しください。';
+  (main.querySelector('.aw-edit-body')??main).prepend(alert);
+ }
+ async function connect(date,intent='assign'){
+  clearTimeout(progressTimer);
+  busy=true;
+  render();
+  try {
+    if(businessSchedule?.today!==availableDates()[0])await loadBusinessSchedule();
+    if(intent!=='view')await draftsReady;
+  } catch(error) {showError(error);return;}
+  root.dataset.day=date>availableDates()[0]?'tomorrow':'today';
+  const allowed = businessSchedule.tasks[date];
+  tasks = allTasks.filter(task=>!allowed || allowed.includes(task.id));
+  const scope=intent==='view'?'progress':monitor?undefined:'edit';
+  return request('load',{date,scope,reuse:intent==='view'}).then(result=>{
+    if ((intent==='assign'||intent==='edit') && !result.attendanceRegistered && root.closest('[data-screen]').hidden===false) {
+      finishBusy();
+      openEntry('attendance','attendance',date);
+      return;
+    }
+    if(intent!=='view'){
+      data.people=result.people;
+      data.front=result.front;
+    }
+    tasks.forEach(task=>{
+      const label=result.labels[task.id]||task.name;
+      task.name=task.id.startsWith('floor-')?label+' '+task.group:label;
+    });
+    units=makeUnits();
+    revision=result.revision;
+    const view=intent==='view'?'view':intent==='attendance'?'attendance':!result.attendanceRegistered?'attendance-required':intent==='edit'?'review':'wizard';
+    state={date,step:0,view,directReview:intent==='edit',attendance:intent==='view'?result.attendance:uniqueAttendance(result.attendance),attendanceAtLoad:structuredClone(result.attendance),attendanceRegistered:result.attendanceRegistered,draft:result.assignments,labels:result.labels,completion:Object.fromEntries(Object.entries(result.completion??{}).filter(([id])=>tasks.some(task=>task.id===id))),notes:result.notes??{},handover:result.handover??[]};
+    state.attendanceDraftWarning=result.attendanceDraftWarning;
+    if(view==='attendance')state.attendanceOpenedOn=businessSchedule.today;
+    target=null;
+    activeShift=0;
+    if(intent==='view'){
+      state.followToday=date===meetingConnection.today();
+      state.saved={date,assignments:structuredClone(state.draft)};
+      nextProgressAt=Date.now()+progressInterval;
+    }
+    savedInput=inputSnapshot();
+    const checkpoint=result.attendanceRegistered&&(intent==='assign'||intent==='edit')?draftByDate.get(date):null;
+    if(checkpoint && checkpoint.revision===revision&&checkpoint.step<units.length){
+      Object.assign(state,{step:checkpoint.step,view:checkpoint.view,directReview:checkpoint.directReview,draft:structuredClone(checkpoint.assignments)});
+    }
+    finishBusy();
+    render();
+    if(view==='attendance'&&!state.attendanceRegistered&&date>availableDates()[0]){
+      void loadAttendanceDraft(state,false);
+    }
+    scheduleProgressRead();
+    return true;
+  }).catch(error=>{showError(error);scheduleProgressRead();});
+ }
+ async function loadAttendanceDraft(entry,refresh){
+  const before=inputSnapshot();
+  entry.attendanceDraftLoading=true;
+  render();
+  try {
+    const draft=await meetingConnection.request('getDraftAttendance',{date:entry.date,refresh});
+    if(state!==entry || entry.attendanceRegistered)return;
+    if(inputSnapshot()!==before){
+      entry.attendanceDraftMessage='入力中の内容を保持しました。下書きを使う場合は再読込してください。';
+      return;
+    }
+    if(draft.status!=='draft'){
+      const messages={
+        registered:'別の端末で出勤者が登録されました。画面を開き直してください。',
+        waiting:'日付を切り替え中です。少し待ってから再読込してください。'
+      };
+      entry.attendanceDraftMessage=messages[draft.status]||
+        '下書きを取得できませんでした。再読込または手入力ができます。';
+      return;
+    }
+    entry.attendance=uniqueAttendance(shifts.map((label,index)=>index<frontIndex
+      ? (draft.attendance[label]??[]).filter(person=>data.people.includes(person))
+      : entry.attendance[index]));
+    entry.attendanceDraft=draft;
+    entry.attendanceDraftExcluded=[];
+    entry.attendanceDraftMessage='';
+  } catch {
+    if(state===entry)entry.attendanceDraftMessage='シフト表を読み込めませんでした。再読込または手入力ができます。';
+  } finally {
+    entry.attendanceDraftLoading=false;
+    if(state===entry && !busy)render();
+  }
+ }
+ function pendingAttendanceDraftReviews(){
+  return (state.attendanceDraft?.entries??[]).filter(({person,review})=>
+    review &&
+    !state.attendance.slice(0,frontIndex).some(group=>group.includes(person)) &&
+    !state.attendanceDraftExcluded.includes(person));
+ }
+ function save(){
+  if(busy)return;
+  const assignments=structuredClone(state.draft);
+  tasks.forEach(task=>keepPrimaryOnly(assignments[task.id]));
+  for(const id of removedTasks)delete assignments[id];
+  const payload={date:state.date,revision,assignments};
+  busy=true;
+  render();
+  request('save',payload).then(()=>{
+    finishBusy();
+    returnHome(payload.date);
+  }).catch(showError);
+ }
+ function openEntry(name, intent, date=state.date){
+  root.dispatchEvent(new CustomEvent('assignment-entry',{bubbles:true,detail:{name,date,intent}}));
+ }
+ function saveAttendance(){
+  if(state.attendanceOpenedOn!==meetingConnection.today()){
+    showError(new Error('日付が変わりました。出勤者画面を開き直してください。'));
+    return;
+  }
+  if(pendingAttendanceDraftReviews().length)return;
+  if(state.attendanceDraft&&!state.attendance.slice(0,frontIndex).some(group=>group.length)){
+    showError(new Error('登録する出勤者を選択してください。'));
+    return;
+  }
+  const payload={date:state.date,revision,attendance:state.attendance,attendanceOpenedOn:state.attendanceOpenedOn};
+  busy=true;
+  render();
+  request('save-attendance',payload).then(()=>{
+    finishBusy();
+    returnHome(payload.date);
+  }).catch(showError);
+ }
+ function table(list,editable,assignments=state.saved?.assignments,floors=false,heading=floors?'階':'業務',completion=null){
+  return `<table${completion?' class="aw-with-completion"':''}><thead><tr><th scope="col">${esc(heading)}</th><th scope="col">主担当</th><th scope="col">副担当</th>${completion?'<th scope="col">完了</th>':''}</tr></thead><tbody>${list.map(t=>{const v=(editable?state.draft:assignments)[t.id];return `<tr${completion?.[t.id]?' class="aw-completion-done"':''}><th scope="row">${esc(floors?t.name.split(' ')[0]:t.name)}</th>${['main','sub'].map(role=>{
+   const person=role==='main'&&isUnassigned(v[role])?unassignedValue:v[role];
+   return `<td>${editable?`<button type="button" data-review-task="${t.id}" data-review-role="${role}" aria-label="${esc(t.name)}の${roleName(role)} ${esc(person)}">${personHTML(person)}</button>`:personHTML(person)}</td>`;
+  }).join('')}${completion?completionCell(t,completion):''}</tr>`;}).join('')}</tbody></table>`;
+ }
+ function completionCell(task,values){
+  if(!Object.hasOwn(values,task.id))return '<td class="aw-completion">—</td>';
+  return `<td class="aw-completion"><label><input type="checkbox" data-completion="${task.id}" aria-label="${esc(task.name)}の完了"${values[task.id]?' checked':''}></label></td>`;
+ }
+ function completionCount(){
+  const values=Object.values(state.completion);
+  return `完了 ${values.filter(Boolean).length} / ${values.length}件`;
+ }
+ async function changeCompletion(box){
+  const current=state;
+  const id=box.dataset.completion;
+  const note=main.querySelector('#aw-completion-status');
+  const previous=current.completion[id];
+  box.disabled=true;
+  completionWrites++;
+  overviewUI?.setSaving(true);
+  completionVersion++;
+  note.textContent='保存中…';
+  try {
+    const result=await request('completion',{date:current.date,id,checked:box.checked});
+    current.completion[id]=result.checked;
+    if(current!==state||!box.isConnected)return;
+    box.checked=result.checked;
+    (box.closest('[data-completion-item]')??box.closest('tr')).classList.toggle('aw-completion-done',result.checked);
+    main.querySelector('#aw-completion-count').textContent=completionCount();
+    note.textContent='保存済';
+  }catch(error){
+    if(current!==state||!box.isConnected)return;
+    box.checked=previous;
+    note.textContent=error.message||'保存できませんでした。';
+  }finally{
+    completionWrites--;
+    box.disabled=false;
+    if(!completionWrites)overviewUI?.setSaving(false);
+    scheduleProgressRead();
+  }
+ }
+ function canRefreshProgress(){
+  return session&&state.view==='view'&&!busy&&!refreshingList&&!completionWrites&&!overviewUI?.isEditing()&&!document.hidden;
+ }
+ function scheduleProgressRead(){
+  clearTimeout(progressTimer);
+  if(canRefreshProgress())progressTimer=setTimeout(refreshAssignmentList,Math.max(0,nextProgressAt-Date.now()));
+ }
+ async function refreshAssignmentList(){
+  if(!canRefreshProgress())return;
+  if(state.followToday&&state.date!==meetingConnection.today()){void connect(meetingConnection.today(),'view');return;}
+  if(Date.now()<nextProgressAt){scheduleProgressRead();return;}
+  nextProgressAt=Date.now()+progressInterval;
+  const current=state;
+  const version=completionVersion;
+  refreshingList=true;
+  try {
+    const result=await request('load',{date:current.date,scope:'progress'});
+    if(current!==state||state.view!=='view'||busy||completionWrites||overviewUI?.isEditing()||version!==completionVersion)return;
+    const completion=Object.fromEntries(Object.entries(result.completion??{}).filter(([id])=>tasks.some(task=>task.id===id)));
+    if(JSON.stringify([result.labels,result.assignments,completion,result.attendance,result.notes,result.handover])===
+       JSON.stringify([current.labels,current.draft,current.completion,current.attendance,current.notes,current.handover]))return;
+    const scrollTop=main.querySelector('.aw-edit-body').scrollTop;
+    const focused=document.activeElement;
+    const focusKey=focused?.dataset.completion;
+    const focusAction=focused?.dataset.action;
+    tasks.forEach(task=>{
+      const label=result.labels[task.id];
+      task.name=task.id.startsWith('floor-')?label+' '+task.group:label;
+    });
+    units=makeUnits();
+    current.labels=result.labels;
+    current.attendance=result.attendance;
+    current.notes=result.notes;
+    current.handover=result.handover;
+    current.draft=result.assignments;
+    current.saved={date:current.date,assignments:structuredClone(result.assignments)};
+    current.completion=completion;
+    savedInput=inputSnapshot();
+    render();
+    main.querySelector('.aw-edit-body').scrollTop=scrollTop;
+    const replacement=focusKey?root.querySelector(`[data-completion="${focusKey}"]`)
+      :focusAction?headerActions.querySelector(`[data-action="${focusAction}"]`):null;
+    replacement?.focus({preventScroll:true});
+  }catch(error){
+    if(current===state&&state.view==='view'&&version===completionVersion){
+      const note=main.querySelector('#aw-completion-status');
+      if(note)note.textContent=error.message||'最新の一覧を取得できませんでした。';
+    }
+  }finally{
+    refreshingList=false;
+    scheduleProgressRead();
+  }
+ }
+ function keepPrimaryOnly(assignment){
+  if(assignment.main===assignment.sub&&assignment.main!==unassignedValue)assignment.sub='ーー';
+ }
+ function assignPerson(task,role,person){
+  const assignment=state.draft[task];
+  assignment[role]=person;
+  keepPrimaryOnly(assignment);
+ }
+ const roleName=role=>role==='main'?'主担当':'副担当';
+ function personList(task,role,label){
+  return `<section class="aw-person-panel" data-role="${role}" aria-label="${esc(label)}"><h4 aria-live="polite">${esc(label)}${state.draft[task.id][role]===unassignedValue?`　${personHTML(unassignedValue)}`:''}</h4><div class="aw-names">${availablePeople().map(person=>{
+    const selected=state.draft[task.id][role]===person;
+    const shiftIndex=state.attendance.slice(0,frontIndex).findIndex(list=>list.includes(person));
+    const shift=shiftIndex>=0?`<small class="aw-person-shift">${esc(shifts[shiftIndex])}</small>`:'';
+    return `<button type="button" data-person="${esc(person)}" data-task="${task.id}" data-role="${role}" aria-pressed="${selected}">${esc(person)}${shift}</button>`;
+  }).join('')}</div></section>`;
+ }
+ function assignmentControls(unit){
+  if(unit.items.length===1){
+    const [task]=unit.items;
+    return ['main','sub'].map(role=>personList(task,role,roleName(role))).join('');
+  }
+  if(!unit.items.some(task=>task.id===target?.id))target={id:unit.items[0].id,role:'main'};
+  const active=unit.items.find(task=>task.id===target.id);
+  const floor=task=>task.name.split(' ')[0];
+  const rows=unit.items.map(task=>`<tr data-active="${task.id===target.id}"><th scope="row">${floor(task)}</th>${['main','sub'].map(role=>{
+    const selected=task.id===target.id&&role===target.role;
+    return `<td><button type="button" data-slot="${task.id}" data-role="${role}" aria-label="${floor(task)}の${roleName(role)} ${esc(state.draft[task.id][role])}" aria-pressed="${selected}">${personHTML(state.draft[task.id][role])}</button></td>`;
+  }).join('')}</tr>`).join('');
+  return `<table class="aw-floor-table" data-role="${target.role}"><thead><tr><th>階</th><th data-role="main">主担当</th><th data-role="sub">副担当</th></tr></thead><tbody>${rows}</tbody></table>${personList(active,target.role,floor(active)+'の'+roleName(target.role)+'を選択中')}`;
+ }
+ function stepMarkers(){
+  return `<span class="aw-progress" aria-hidden="true">${units.map((_,index)=>{
+    const position=index===state.step?'current':index<state.step?'past':'ahead';
+    return `<span class="aw-dot" data-position="${position}"></span>`;
+  }).join('')}</span>`;
+ }
+ function overviewDates(){
+  const now=Date.now();
+  return [-86400000,0,86400000].map(offset=>tokyoDate.format(now+offset).replaceAll('/','-'));
+ }
+ function renderOverview(){
+  const schedule=businessSchedule;
+  const dates=schedule?[schedule.previous,schedule.today,schedule.tomorrow]:overviewDates();
+  const snapshot={date:state.date,dates,schedule,tasks,assignments:state.draft,completion:state.completion,attendance:state.attendance,notes:state.notes,handover:state.handover};
+  if(overviewUI&&main.contains(overviewUI.element)){overviewUI.update(snapshot);return;}
+  overviewUI=window.mountAssignmentOverview(main,snapshot,{
+    onDate:day=>{if(!completionWrites)connect(day,'view');},
+    onEdit:()=>{if(!completionWrites)openEntry('assign','edit');},
+    onEditorClose:scheduleProgressRead,
+    saveText:async payload=>{
+      const current=state;
+      completionVersion++;
+      const result=await request('text',payload);
+      if(payload.id.startsWith('handover-'))current.handover.find(note=>note.id===payload.id).text=result.text;
+      else current.notes[payload.id]=result.text;
+      return result;
+    }
+  });
+ }
+ function renderBoard(){
+  const assignments=state.saved?.assignments ?? state.draft;
+  const ordinary=tasks.filter(t=>!t.id.startsWith('floor-'));
+  const section=(group,list,floors=false)=>`<section><h4>${esc(group)}</h4>${table(list,false,assignments,floors)}</section>`;
+  main.innerHTML=`<h3 class="aw-board-title">担当一覧</h3>
+    <div class="aw-board-layout"><div class="aw-board-groups">${[...new Set(ordinary.map(t=>t.group))].map(g=>section(g,ordinary.filter(t=>t.group===g))).join('')}</div>
+    <h4 class="aw-floor-title">フロア別の準備担当</h4>
+    <div class="aw-board-floors">${units.filter(u=>u.items.length>1).map(u=>section(u.name,u.items,true)).join('')}</div></div>`;
+ }
+ const tokyoDate=new Intl.DateTimeFormat('ja-JP',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'});
+ function availableDates(){return [meetingConnection.today()];}
+ let businessSchedule=null;
+ let scheduleRequest=null;
+ function loadBusinessSchedule(){
+  if(!scheduleRequest) scheduleRequest=request('schedule',{}).then(schedule=>{businessSchedule=schedule;today=schedule.today;})
+    .finally(()=>{scheduleRequest=null;});
+  return scheduleRequest;
+ }
+ function renderStart(){
+  if(businessSchedule?.today!==availableDates()[0]){
+    main.innerHTML='<p role="status">営業日を確認しています…</p>';
+    loadBusinessSchedule().then(()=>{if(state.view==='start')render();}).catch(error=>{
+      if(!session){renderSignIn();return;}
+      main.innerHTML='<p class="aw-schedule-message" role="alert"></p><button type="button">再試行</button>';
+      main.firstElementChild.textContent=error.message;
+      main.lastElementChild.addEventListener('click',renderStart);
+    });
+    return;
+  }
+  const schedule=businessSchedule;
+  const plannedReopening=schedule.reopening>schedule.tomorrow;
+  if(!monitor && !document.hidden && !root.closest('[data-screen]').hidden &&
+     (currentEntry==='attendance'||currentEntry==='assign') && meetingConnection.registration()){
+    void readEdit(schedule.today).catch(()=>{});
+  }
+  const days=[
+    {label:'本日',day:'today',date:schedule.today},
+    {label:'明日',day:'tomorrow',date:schedule.tomorrow}
+  ];
+  const assign=[days[0],plannedReopening?{label:'営業再開日',day:'tomorrow',date:schedule.reopening}:days[1]];
+  const section=(intent,title,options)=>`<section data-aw-entry="${intent}" aria-label="${title}の日付選択"><div class="aw-start-options">${options.map(({label,day,date})=>{
+    const mode=schedule.modes[date];
+    const note=mode==='closed'?'休館日・業務なし':mode==='checkout'?(intent==='assign'?'休館日・朝の業務あり':'朝の業務あり'):mode==='reopen'&&label!=='営業再開日'?'営業再開':'';
+    const display=new Intl.DateTimeFormat('ja-JP',{timeZone:'Asia/Tokyo',month:'numeric',day:'numeric',weekday:'short'}).format(new Date(date+'T12:00:00+09:00'));
+    return `<button type="button" data-start="${date}" data-start-day="${day}" data-intent="${intent}" aria-label="${title}、${label} ${date.replaceAll('-','/')}" ${intent!=='view'&&mode==='closed'?'disabled':''}><strong>${label}</strong><span>${display}</span>${note?`<small>${note}</small>`:''}</button>`;
+  }).join('')}</div></section>`;
+  const entry=currentEntry==='attendance'?section('attendance','出勤者',assign):section('assign','担当割り',assign);
+  const saved=state.savedPickerDate;
+  const isAttendance=currentEntry==='attendance';
+  const message=saved?`<div class="aw-actions aw-picker-result"><span class="aw-attendance-status" role="status">${saved===schedule.today?'本日':'明日'}の${isAttendance?'出勤者':'担当割り'}を保存しました</span>
+    <button type="button" data-action="${isAttendance?'assign-entry':'saved-progress-entry'}">${isAttendance?'担当割りへ':'担当・進捗へ'}</button></div>`:'';
+  main.innerHTML=`<div class="aw-home" ${plannedReopening?'data-reopening':''}>${entry}</div>${message}`;
+  if(!isAttendance){
+   const buttons=main.querySelectorAll('[data-aw-entry="assign"] [data-start]');
+   void draftsReady.then(()=>{
+    for(const button of buttons){
+     if(!button.isConnected||!draftByDate.has(button.dataset.start))continue;
+     const label=document.createElement('small');
+     label.textContent='入力途中';
+     button.append(label);
+     button.setAttribute('aria-label',button.getAttribute('aria-label')+'、入力途中');
+    }
+   });
+  }
+ }
+ function otherServiceShift(person){
+  if(activeShift===frontIndex)return -1;
+  return state.attendance.findIndex((list,index)=>index<frontIndex&&index!==activeShift&&list.includes(person));
+ }
+ function renderAttendance(){
+  const label=shifts[activeShift];
+  const selected=state.attendance[activeShift];
+  const roster=rosterForShift(activeShift);
+  const draft=state.attendanceDraft;
+  const draftAvailable=!state.attendanceRegistered&&state.date>meetingConnection.today();
+  const pendingReviews=pendingAttendanceDraftReviews();
+  const draftStatus=state.attendanceDraftLoading?'シフト表を確認中…':
+    state.attendanceDraftMessage||(draft?'シフト表から読み込み済み・未確認　'+
+      new Date(draft.readAt).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo'}):'');
+  main.innerHTML=`<div class="aw-edit-body">
+    ${state.attendanceDraftWarning?'<p role="alert" style="color:#9a3018;font-weight:700">出勤者が未確認です</p>':''}
+    ${draftAvailable?`<div role="status" style="display:flex;align-items:center;gap:12px;margin-bottom:12px">
+      <span>${esc(draftStatus)}</span>
+      <button type="button" data-action="reload-attendance-draft" ${state.attendanceDraftLoading?'disabled':''}>シフト表から再読込</button>
+    </div>`:''}
+    ${pendingReviews.length?`<ul aria-label="要確認" style="background:#fff2c9;padding:8px 28px">
+      ${pendingReviews.map(({person,marks,review})=>`<li><strong>${esc(person)} 要確認</strong>
+        ${esc(review)}（上段 ${esc(marks[0]||'—')} ／ 中段 ${esc(marks[1]||'—')} ／ 下段 ${esc(marks[2]||'—')}）
+        <button type="button" data-exclude-attendance="${esc(person)}">登録対象外</button>
+      </li>`).join('')}
+    </ul>`:''}
+    <div class="aw-attendance">
+      <div class="aw-shifts" aria-label="勤務区分">${shifts.slice(0,frontIndex).map((name,index)=>`
+        <button type="button" data-shift="${index}" aria-pressed="${activeShift===index}"><strong>${name}</strong><span>${state.attendance[index].length}/${rosterForShift(index).length} 名</span></button>
+      `).join('')}</div>
+      <section class="aw-person-panel"><h4>${label}の出勤者</h4><div class="aw-names">${roster.map((person,index)=>{
+        const checked=selected.includes(person);
+        const other=otherServiceShift(person);
+        const disabled=other>=0;
+        const detail=disabled?`<small>${shifts[other]}</small>`:'';
+        return `<button type="button" data-attendee="${index}" aria-pressed="${checked}" ${disabled?'disabled':''}>${esc(person)}${detail}</button>`;
+      }).join('')}</div></section>
+    </div></div>
+    <div class="aw-attendance-footer">
+      <button type="button" data-action="assign-entry" ${!state.attendanceRegistered||inputSnapshot()!==savedInput?'disabled':''}>担当割りへ</button>
+      <button type="button" class="aw-primary" data-action="save-attendance" ${pendingReviews.length?'disabled':''}>出勤者を保存</button></div>`;
+ }
+ function render(){
+  const board=monitor;
+  root.dataset.mode=board?'board':'input';
+  root.toggleAttribute('data-date-picker',!board&&state.view==='start'&&(currentEntry==='attendance'||currentEntry==='assign'));
+  root.dataset.layout=!board&&state.date?'tablet':'';
+  headerTitle.textContent='';
+  headerActions.textContent='';
+  status.hidden=!board;
+  updateStorageNotice();
+  pageName.textContent=board?'担当一覧':currentEntry==='attendance'?'出勤者':currentEntry==='view'?'担当・進捗':'担当割り';
+  setHubDate(date,(board?state.saved?.date:null)??state.date??today);
+  wizardHeader.hidden=false;
+  if(busy){main.innerHTML='<p role="status">処理中です…</p>';return;}
+  if(board){
+
+
+    status.textContent='閲覧専用';
+    renderBoard();
+    return;
+  }
+  if(state.view==='start'){renderStart();return;}
+  if(state.view==='view'){
+    root.dataset.mode='overview';
+    root.dataset.layout='';
+    wizardHeader.hidden=true;
+    renderOverview();
+    return;
+  }
+  if(state.view==='attendance-required'){
+    headerActions.innerHTML=homeButton;
+    main.innerHTML='<div class="aw-attendance-required"><p>この日の出勤者を登録してください。</p><button type="button" class="aw-primary" data-action="attendance-entry">出勤者の登録へ</button></div>';
+    return;
+  }
+  if(state.view==='attendance'){
+    headerActions.innerHTML=homeButton;
+    renderAttendance();
+    return;
+  }
+  const draftButton=draftByDate.has(state.date)?'<button type="button" data-action="discard-draft">下書きを破棄</button>':'';
+  if(state.view==='wizard'){
+    const unit=units[state.step];
+    headerTitle.innerHTML=`<h3>${esc(unit.name)}</h3><span class="aw-step" aria-live="polite">${esc(unit.group)} <strong class="aw-step-count">${state.step+1} / ${units.length}</strong></span>`;
+    headerActions.innerHTML=homeButton+draftButton+'<button type="button" data-action="review">一覧で確認・修正</button>';
+    main.innerHTML=`<div class="aw-edit-body"><div class="aw-floor-grid">${assignmentControls(unit)}</div></div><div class="aw-footer"><button type="button" data-action="back">前へ</button>${stepMarkers()}<button type="button" class="aw-primary" data-action="next">${state.step===units.length-1?'決定して一覧へ':'決定して次へ'}</button></div>`;
+    return;
+  }
+  const saved=state.view==='saved';
+  const readOnly=saved||state.view==='view';
+  const assignments=readOnly?state.saved.assignments:state.draft;
+  const unassigned=tasks.filter(task=>isUnassigned(assignments[task.id].main)).length;
+  headerTitle.innerHTML=`<h3>${saved?'確定後の担当表':'担当一覧'}</h3><span class="aw-step">${readOnly?'保存済みの担当':'確認・修正'}</span>`;
+  headerActions.innerHTML=homeButton+draftButton+(readOnly?'<button type="button" data-action="edit">一覧を修正</button>':state.directReview?'':'<button type="button" data-action="resume">担当選択に戻る</button>');
+  const reviewSection=group=>{
+    const list=tasks.filter(task=>task.group===group);
+    const floors=list[0]?.id.startsWith('floor-');
+    return `<section class="aw-section" aria-label="${esc(group)}">${table(list,!readOnly,assignments,floors,group,state.view==='view'?state.completion:null)}</section>`;
+  };
+  const summary=state.view==='view'?`<strong id="aw-completion-count" aria-live="polite">${completionCount()}</strong>　<span id="aw-completion-status" role="status"></span>`:`${tasks.length}業務　／　主担当未割当 ${unassigned}件`;
+  main.innerHTML=`<div class="aw-edit-body">${saved?'<div class="aw-saved"><strong>スプレッドシートに保存しました</strong></div>':''}<p>${summary}</p><div class="aw-review">${[[groups[0],groups[5],groups[1]],groups.slice(2,5)].map(gs=>`<div>${gs.map(reviewSection).join('')}</div>`).join('')}</div></div><div class="aw-attendance-footer">${readOnly?'':'<button type="button" class="aw-primary" data-action="save">担当を確定</button>'}</div>`;
+ }
+ root.addEventListener('click',e=>{
+  const excluded=e.target.closest('[data-exclude-attendance]');
+  if(excluded&&state.view==='attendance'&&state.attendanceDraft){
+    state.attendanceDraftExcluded.push(excluded.dataset.excludeAttendance);
+    render();
+    return;
+  }
+  if(e.target.closest('[data-action="reload-attendance-draft"]')&&state.view==='attendance'&&!state.attendanceDraftLoading){
+    if(inputSnapshot()===savedInput||window.confirm('シフト表から読み直し、この画面の未保存の入力を入れ替えますか？')){
+      void loadAttendanceDraft(state,true);
+    }
+    return;
+  }
+  const start=e.target.closest('[data-start]');
+  if(start&&state.view==='start'&&!busy){
+    const chosen=start.dataset.start;
+    const intent=start.dataset.intent;
+    if(businessSchedule?.today!==availableDates()[0]){renderStart();return;}
+    connect(chosen,intent);
+    return;
+  }
+  const shift=e.target.closest('[data-shift]');
+  if(shift&&state.view==='attendance'){
+    activeShift=Number(shift.dataset.shift);
+    render();
+    root.querySelector('[data-shift][aria-pressed=true]')?.focus();
+    return;
+  }
+  const attendee=e.target.closest('[data-attendee]');
+  if(attendee&&state.view==='attendance'){
+    const index=Number(attendee.dataset.attendee);
+    const person=rosterForShift(activeShift)[index];
+    const list=state.attendance[activeShift];
+    if(list.includes(person))state.attendance[activeShift]=list.filter(name=>name!==person);
+    else if(otherServiceShift(person)<0)list.push(person);
+    render();
+    root.querySelector(`[data-attendee="${index}"]`)?.focus();
+    return;
+  }
+  const review=e.target.closest('[data-review-task]');
+  if(review){
+   const task=tasks.find(item=>item.id===review.dataset.reviewTask);
+   const role=review.dataset.reviewRole;
+   const selector='[data-review-task="'+task.id+'"][data-review-role="'+role+'"]';
+   const picker=root.querySelector('#aw-demo-names');
+   picker.querySelector('h3').textContent=task.name+'の'+roleName(role);
+   picker.querySelector('[data-review-options]').innerHTML=personList(task,role,roleName(role));
+   picker.querySelectorAll('[data-person]').forEach(button=>{
+    button.addEventListener('click',event=>{
+     event.stopPropagation();
+     assignPerson(task.id,role,button.dataset.person);
+     picker.close();
+     checkpointAssignment();
+     render();
+     main.querySelector(selector)?.focus({preventScroll:true});
+    });
+   });
+   picker.showModal();
+   return;
+  }
+  if(e.target.closest('[data-review-close]')){root.querySelector('#aw-demo-names').close();return;}
+  const slot=e.target.closest('[data-slot]');
+  if(slot){
+    const {slot:id,role}=slot.dataset;
+    target={id,role};
+    render();
+    root.querySelector(`[data-slot="${id}"][data-role="${role}"]`)?.focus();
+    return;
+  }
+  const choice=e.target.closest('[data-person]');
+  if(choice){
+    const {task,role,person}=choice.dataset;
+    assignPerson(task,role,person);
+    render();
+    root.querySelector(`[data-task="${task}"][data-role="${role}"][aria-pressed=true]`)?.focus();
+    return;
+  }
+  const a=e.target.closest('[data-action]')?.dataset.action;
+  if(!a||busy)return;
+  if(a==='home'){
+    if(!hasUncheckpointedInput())returnHome();
+    else confirmDiscard('未保存の変更を破棄してトップへ戻りますか？',returnHome);
+    return;
+  }
+  if(a==='discard-draft'){
+    const date=state.date;
+    confirmDiscard('この日の下書きを破棄して、日付選択へ戻りますか？',()=>{
+      draftByDate.delete(date);
+      persistDate(date);
+      returnHome();
+    });
+    return;
+  }
+  if(a==='cancel-home'||a==='discard-home'){
+    const action=discardAction;
+    discardAction=undefined;
+    returnDialog.close();
+    if(a==='discard-home')action?.();
+    return;
+  }
+  if(a==='edit'&&state.view==='view'){
+    if(!completionWrites)openEntry('assign','edit');
+    return;
+  }
+  if(a==='assign-entry'||a==='attendance-entry'){
+    openEntry(a==='assign-entry'?'assign':'attendance',undefined,state.date??state.savedPickerDate);
+    return;
+  }
+  if(a==='saved-progress-entry'&&state.savedPickerDate){
+    openEntry('progress',undefined,state.savedPickerDate);
+    return;
+  }
+  if(a==='save-attendance'&&state.view==='attendance'){
+    const affected=affectedAssignments(state.attendanceAtLoad,state.attendance,state.draft);
+    if(!affected.length){saveAttendance();return;}
+    attendanceImpact.querySelector('[data-attendance-impact]').innerHTML=affected.map(({id,role,person})=>{
+      const task=allTasks.find(item=>item.id===id);
+      return `<li>${esc(task?.name??id)}・${roleName(role)}　${esc(person)}</li>`;
+    }).join('');
+    attendanceImpact.showModal();
+    return;
+  }
+  if(a==='cancel-attendance'||a==='confirm-attendance'){
+    attendanceImpact.close();
+    if(a==='confirm-attendance')saveAttendance();
+    return;
+  }
+  if(a==='back'){
+    if(state.step>0)state.step--;
+    else {
+      if(!hasUncheckpointedInput())returnHome();
+      else confirmDiscard('入力中の担当割りを破棄して日付選択へ戻りますか？',returnHome);
+      return;
+    }
+  }
+  if(a==='next'||a==='review'){
+    if(a==='next'&&state.step<units.length-1)state.step++;
+    else state.view='review';
+    checkpointAssignment();
+    render();
+    return;
+  }
+  if(a==='edit')state.view='review';
+  if(a==='resume')state.view='wizard';
+  if(a==='save'){save();return;}
+  render();
+ });
+ root.addEventListener('change',e=>{
+  if(e.target.matches('[data-completion]')&&state.view==='view'){
+    changeCompletion(e.target);
+    return;
+  }
+  if(!e.target.matches('[data-edit]'))return;
+  const {id,edit:role}=e.target.dataset;
+  const scrollTop=main.querySelector('.aw-edit-body').scrollTop;
+  assignPerson(id,role,e.target.value);
+  render();
+  main.querySelector('.aw-edit-body').scrollTop=scrollTop;
+  root.querySelector(`[data-id="${id}"][data-edit="${role}"]`)?.focus({preventScroll:true});
+ });
+ function uniqueAttendance(attendance=emptyAttendance()){
+  const assigned=new Set();
+  return attendance.map((list,index)=>index===frontIndex?list:list.filter(person=>{
+    if(assigned.has(person))return false;
+    assigned.add(person);
+    return true;
+  }));
+ }
+ let currentEntry='';
+ const entryView=new Map();
+ function rememberView(){
+  if(currentEntry)entryView.set(currentEntry,{state,target,activeShift,revision,savedInput,tasks,units});
+ }
+ root.demoWorkflow={
+  draftsReady,
+  isBusy:()=>busy,
+  open(intent,shortcut,requestedDate,requestedIntent){
+   if(busy)return;
+   today=meetingConnection.today();
+   if(intent==='view'){
+    if(currentEntry==='view'&&state.view==='view'&&state.date===(requestedDate||today)){
+      void refreshAssignmentList();
+      return;
+    }
+    if(currentEntry!=='view'){rememberView();currentEntry='view';}
+    connect(requestedDate||today,'view');
+    return;
+   }
+   const selectDate=!shortcut&&!requestedDate;
+   if(intent!==currentEntry){
+    rememberView();
+    currentEntry=intent;
+    const previous=entryView.get(intent);
+    if(previous&&!requestedDate&&(!previous.state.date||previous.revision===records[previous.state.date]?.revision)){
+     ({state,target,activeShift,revision,savedInput,tasks,units}=previous);
+     root.dataset.day=state.date>today?'tomorrow':'today';
+     render();
+    }else returnHome();
+   }
+   if(selectDate){
+    const editing=intent==='attendance'?state.view==='attendance':['wizard','review'].includes(state.view);
+    if(editing&&hasUncheckpointedInput()){
+     const subject=intent==='attendance'?'出勤者':'担当割り';
+     confirmDiscard('未保存の'+subject+'の変更を破棄して、日付選択に戻りますか？',returnHome);
+    }else if(state.view!=='start')returnHome();
+    return;
+   }
+   if(requestedDate){connect(requestedDate,requestedIntent||intent);return;}
+   if(!shortcut)return;
+   const editing=['attendance','wizard','review'].includes(state.view);
+   if(shortcut==='attendance'&&state.date===today&&editing){
+    state.view='attendance';
+    render();
+    return;
+   }
+   const proceed=()=>connect(today,'attendance');
+   if(editing&&inputSnapshot()!==savedInput){
+    confirmDiscard('入力中の変更を破棄して、今日の入力画面を開きますか？',proceed);
+   }else proceed();
+  },
+  async saveHomeHandover(id,text,previous,date){
+   if(homeRecord?.date!==date||date!==meetingConnection.today()) throw new Error('本日の申し送りを読み直してください。');
+   const result=await request('text',{date,id,text,previous});
+   const note=homeRecord?.date===date&&homeRecord.data.handover.find(note=>note.id===id);
+   if(note)note.text=result.text;
+   return result;
+  },
+  async refreshHome(){
+   const date=meetingConnection.today();
+   if(homeRequest?.date===date)return homeRequest.promise;
+   const work={date};
+   homeRequest=work;
+   work.promise=(async()=>{
+    try {
+    await loadBusinessSchedule();
+    const data=await request('load',{date,scope:'progress',reuse:true});
+    if(date!==meetingConnection.today()||homeRequest!==work)return;
+    homeRecord={date,data};
+    homeError='';
+    } catch(error) {
+    if(homeRequest!==work)return;
+    if(!session)homeRecord=undefined;
+    homeError=error.message || 'ミーティングシートを読み込めませんでした。';
+    } finally {
+     if(homeRequest===work)homeRequest=undefined;
+    }
+   })();
+   return work.promise;
+  },
+  homeData(){
+   const homeDate=meetingConnection.today();
+   const {attendance,handover,completion,labels,attendanceDraftWarning}=(homeRecord?.date===homeDate?homeRecord.data:null)??{
+    attendance:emptyAttendance(),handover:[],completion:{},labels:{}
+   };
+   const allowed=businessSchedule?.tasks[homeDate];
+   const tracked=allTasks.filter(({id})=>Object.hasOwn(completion,id)&&(!allowed||allowed.includes(id)));
+   const remaining=tracked.filter(({id})=>!completion[id]).map(({id,group,name})=>{
+    const label=labels[id];
+    return !label?name:id.startsWith('floor-')?label+' '+group:label;
+   });
+   return {
+    error:homeError,
+    attendanceDraftWarning,
+    date:homeDate,
+    attendance:shifts.slice(0,frontIndex).map((label,index)=>[label,attendance[index].join('、')]),
+    handover:handover.map(({id,text})=>({id,text})),
+    completion:{done:tracked.length-remaining.length,total:tracked.length,remaining}
+   };
+  }
+ };
+})();
+
+function createRoomInspection(root, openInspection) {
+  const run = (method, edit) => pagesConnection.call(method === 'loadServiceHubTrial' ? 'load' : 'save', edit);
+  const safe = value => String(value ?? '').replace(/[&<>"']/g, char =>
+    ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'})[char]);
+  let ready = false;
+  let busy = false;
+  let version;
+  let date;
+  let writeTail = Promise.resolve();
+  const pendingChecks = new Map();
+  const pendingFields = new Map();
+  function displayedRoom(room) {
+    const visible = {...room};
+    for (const [field, change] of pendingFields.get(room.number) || []) visible[field] = change.value;
+    return visible;
+  }
+  const canSelectPost = room => room.checks?.length === 4 && room.checks.every((checked, index) =>
+    pendingChecks.get(room.number + ':' + index)?.value ?? checked);
+
+  const mapLayout = [
+    [601, 602, 603, null, 605, null, null],
+    [501, 502, 503, null, 505, null, null],
+    [401, 402, 403, 404, 405, 406, null],
+    [301, 302, 303, 304, 305, 306, 307],
+    [201, 202, 203, null, 205, 207, 208],
+    [101, 102, 103, null, 105, 107, 108]
+  ];
+  const floorRooms = mapLayout.slice().reverse().map(group => group.filter(Boolean).map(value => {
+    const number = String(value);
+    return { number, status: '未使用' };
+  }));
+  const stateLabels = { final: '最終完了', out: '出発済', inspected: '点検済', staying: '在室中', standby: '準備中', unused: '未使用' };
+  let administratorView = false;
+  const hasDeparted = room => room.departed ?? (room.status === '出発済');
+  const hasArrived = room => room.arrived ?? (room.status === '滞在中');
+  function roomState(room) {
+    if (hasDeparted(room)) return room.pre && room.post ? 'final' : 'out';
+    if (hasArrived(room)) return 'staying';
+    if (room.pre) return 'inspected';
+    return room.status === '未使用' ? 'unused' : 'standby';
+  }
+  const checklist = ['忘れ物・金庫', '茶器洗浄', '備品補充', 'クローゼット'];
+  const staff = ['佐倉', '森下', '白石', '藤野', '水原', '小森'];
+  const summaries = ['確認済', '部屋の臭い', '忘れ物あり', '備品破損あり', '出発前 ※引継済', 'その他 ※連絡済', '滞在', '滞在 ※掃除不要', '会食場', '備品貸出 ※要回収', '予備部屋', '緊急時用', '使用不可'];
+  const fields = {
+    pre: { name: '事前点検', choices: staff },
+    post: { name: '出発後確認', choices: staff },
+    summary: { name: '摘要', choices: summaries }
+  };
+  const floorOptions = ['all', ...floorRooms.map((_, index) => String(index + 1))];
+  const needsPost = room => hasDeparted(room) && !room.post;
+  function statusLabel(room) {
+    const state = roomState(room);
+    return `<span class="msd-tag msd-room-status" data-room-state="${state}">${stateLabels[state]}</span>`;
+  }
+  const earlyMark = room => room.early ? '<span class="msd-early" role="img" aria-label="アーリー" title="アーリー">E</span>' : '';
+  const person = (name, needsAttention) => {
+    if (name) return `<span class="msd-person">${safe(name)}</span>`;
+    if (needsAttention) return '<span class="msd-tag msd-wait">未登録</span>';
+    return '<span class="msd-missing">未登録</span>';
+  };
+
+  function guestDisplayName(name) {
+    const value = String(name ?? '').trim();
+    if (!value) return '';
+    const roomLabel = /^(予備(?:部屋)?|緊急時用)\s*様?$/.exec(value);
+    return roomLabel ? roomLabel[1] : value + ' 様';
+  }
+
+  function roomRow(room, selectedRoom) {
+    const guest = guestDisplayName(room.guestName);
+    const venue = String(room.venue ?? '').trim();
+    const label = `${room.number}号室、${stateLabels[roomState(room)]}${room.early ? '、アーリー' : ''}${guest ? '、' + guest : ''}${room.guests ? '、人数 ' + room.guests : ''}、担当 ${room.assignee || '未登録'}${venue ? '、会場 ' + venue : ''}、事前点検 ${room.pre || '未登録'}、出発後確認 ${room.post || '未登録'}`;
+    return `<li><button type="button" class="msd-row cursor-interaction" data-room="${room.number}" aria-label="${safe(label)}" aria-pressed="${room.number === selectedRoom}">
+      <span class="msd-room-id"><span class="msd-number"><span class="msd-number-text">${room.number}</span>${earlyMark(room)}</span>${statusLabel(room)}</span>
+      <span>${guest ? `<strong class="msd-person">${safe(guest)}</strong>${room.guests ? ` <span class="msd-missing">${safe(room.guests)}</span>` : ''}` : ''}
+        <span class="msd-row-meta"><span class="msd-row-assignee">担当 ${safe(room.assignee || '—')}</span>${venue ? `<span class="msd-row-venue">会場 ${safe(venue)}</span>` : ''}</span></span>
+      <span><span class="msd-mobile-label">事前点検</span>${person(room.pre, false)}</span>
+      <span><span class="msd-mobile-label">出発後確認</span>${person(room.post, needsPost(room))}</span>
+    </button></li>`;
+  }
+
+  function detail(room) {
+    const venue = String(room.venue ?? '').trim();
+    const registeredPre = room.pre ? `<span class="msd-person"><span aria-hidden="true">✓ </span>${safe(room.pre)}</span>` : '未登録';
+    const registeredPost = room.post ? person(room.post, false) : `<span${needsPost(room) ? ' class="msd-tag msd-wait"' : ''}>未登録</span>`;
+    const field = (key, value) => `<button class="msd-field cursor-interaction" type="button" data-field="${key}"${key === 'summary' || (key === 'post' && !canSelectPost(room)) ? ' disabled' : ''}>
+      <span class="msd-meta">${fields[key].name}</span><span>${value}</span></button>`;
+    const stayControls = administratorView ?
+      `<label class="msd-stay-control"><input type="checkbox" data-arrival${hasArrived(room) ? ' checked' : ''}>到着</label>
+       <label class="msd-stay-control"><input type="checkbox" data-departure${hasDeparted(room) ? ' checked' : ''}>出発</label>` : statusLabel(room);
+    return `<div class="msd-detail-head"><h3>${room.number}号室${earlyMark(room)}</h3><div class="msd-detail-actions">${stayControls}</div></div>
+      <p class="msd-room-meta"><span>担当 <strong>${safe(room.assignee || '—')}</strong></span>${venue ? `<span>会場 <strong>${safe(venue)}</strong></span>` : ''}${administratorView ? statusLabel(room) : ''}</p>
+      <div class="msd-guest-info"><dl>
+        <div><dt class="msd-meta">芳名</dt><dd class="msd-guest-name">${safe(guestDisplayName(room.guestName)) || '—'}</dd>
+          ${room.reading ? `<dd class="msd-meta">${safe(room.reading)}</dd>` : ''}</div>
+        <div><dt class="msd-meta">人数</dt><dd class="msd-guest-count">${safe(room.guests || '—')}</dd></div>
+      </dl></div>
+      <div class="msd-detail-section">
+        ${field('summary', safe(room.summary || '—'))}
+        <div class="msd-note"><div><span class="msd-meta">備考</span><p data-room-note-text></p></div><button type="button" class="mh-home-pencil" data-note-edit aria-label="備考を編集"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 4 4M4 20l1-5L16 4a2.8 2.8 0 0 1 4 4L9 19z"/></svg></button></div>
+      </div>
+      <div class="msd-detail-section"><h4>点検項目</h4><ul class="msd-checks">
+        ${checklist.map((item, index) => `<li><label class="msd-check cursor-interaction">
+          <input type="checkbox" data-check="${index}"${room.checks?.[index] ? ' checked' : ''}>${item}</label></li>`).join('')}
+      </ul>
+      <div class="msd-detail-grid">${field('pre', registeredPre)}${field('post', registeredPost)}</div></div>`;
+  }
+
+  root.innerHTML = `
+        <section data-page-panel="inspection" aria-label="客室点検">
+        <header class="mh-date-band" data-mh-page="客室点検"></header>
+        <p data-room-sync role="status" style="margin:5px 14px"></p><div class="msd-panes" hidden>
+          <div class="msd-list" aria-label="客室一覧">
+            <div class="msd-list-top">
+              <div class="msd-floors" role="group" aria-label="表示する階">
+                ${floorOptions.map(floor => `<button type="button" class="msd-floor cursor-interaction" data-floor="${floor}" aria-pressed="false">${floor === 'all' ? '全館' : floor + '階'}</button>`).join('')}
+              </div>
+              <span class="msd-context msd-count" role="status"></span>
+            </div>
+            <div class="msd-list-body"></div>
+          </div>
+          <div class="msd-detail" aria-label="選択した客室の詳細" aria-live="polite" aria-atomic="true"></div>
+        </div>
+        </section>
+        <section data-page-panel="map" aria-label="全館状況" hidden>
+          <header class="mh-date-band" data-mh-page="全館状況"></header>
+          <div class="msd-map-stage"><div class="msd-map-layout">
+            <div class="msd-map-actions">
+              <p class="msd-map-time" role="status">取得時刻 —</p>
+              <button type="button" class="msd-floor cursor-interaction" data-refresh-map>更新</button>
+            </div>
+            <div class="msd-map" aria-label="階別の客室配置"></div>
+            <span class="msd-map-error" role="alert"></span>
+          </div></div>
+          <ul class="msd-map-legend" aria-label="客室状態の凡例">${['unused', 'standby', 'inspected', 'staying', 'out', 'final'].map(key => `<li><span aria-hidden="true" class="msd-map-swatch" data-room-state="${key}"></span>${stateLabels[key]}</li>`).join('')}</ul>
+        </section>
+    <dialog class="msd-picker" aria-labelledby="msd-picker-title">
+      <div class="msd-picker-head"><h3 id="msd-picker-title"></h3><form method="dialog"><button type="submit">閉じる</button></form></div>
+      <div class="msd-picker-choices"></div>
+    </dialog>
+    <dialog class="msd-picker msd-note-editor" aria-labelledby="msd-note-title">
+      <form method="dialog">
+        <h3 id="msd-note-title">備考を編集</h3>
+        <textarea rows="4" aria-label="備考" maxlength="1000" autofocus></textarea><p data-room-note-error role="alert"></p>
+        <div class="msd-note-actions"><button type="submit" value="cancel" class="mh-action">取消</button><button type="submit" value="save" class="mh-action mh-primary">保存</button></div>
+      </form>
+    </dialog>`;
+  const floorButtons = root.querySelectorAll('[data-floor]');
+  const count = root.querySelector('.msd-count');
+  const list = root.querySelector('.msd-list-body');
+  const details = root.querySelector('.msd-detail');
+  const noteEditor = root.querySelector('.msd-note-editor');
+  const noteInput = noteEditor.querySelector('textarea');
+  const picker = root.querySelector('.msd-picker');
+  const pickerTitle = root.querySelector('#msd-picker-title');
+  const choices = root.querySelector('.msd-picker-choices');
+  const allRooms = floorRooms.flat();
+  const map = root.querySelector('.msd-map');
+  const mapTime = root.querySelector('.msd-map-time');
+  const mapError = root.querySelector('.msd-map-error');
+  const mapClock = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const pagePanels = root.querySelectorAll('[data-page-panel]');
+  let activeFloor;
+  let selected;
+  let editingField;
+
+  let lastMapMarkup;
+  function renderMap() {
+    if (map.closest('[data-page-panel]').hidden || root.closest('[data-screen]').hidden) return;
+    const markup = mapLayout.map((row, index) => `<div class="msd-map-line"><span class="msd-map-floor">${6 - index}階</span>${row.map(value => {
+      if (!value) return '<span aria-hidden="true"></span>';
+      const room = allRooms.find(item => Number(item.number) === value);
+      const status = roomState(room);
+      const surname = room.guestName?.split(/[ \u3000]+/)[0] || (room.summary === '予備部屋' ? '予備' : '');
+      return `<button type="button" class="msd-map-tile cursor-interaction" data-map-room="${value}" data-room-state="${status}"${room.early ? ' data-map-early' : ''}
+        aria-label="${value}号室、${stateLabels[status]}${room.early ? '、アーリー' : ''}${surname ? '、' + safe(surname) : ''}${room.guests ? '、人数 ' + safe(room.guests) : ''}、客室点検を開く">
+        <strong>${value}</strong>${surname ? `<small>${safe(surname)}</small>` : ''}${room.guests ? `<small>${safe(room.guests)}</small>` : ''}</button>`;
+    }).join('')}</div>`).join('');
+    if (markup !== lastMapMarkup) {
+      map.innerHTML = markup;
+      lastMapMarkup = markup;
+    }
+  }
+
+  const syncText = root.querySelector('[data-room-sync]');
+  const retries = document.createElement('div');
+  syncText.after(retries);
+  const failedEdits = new Map();
+  let pendingLoad;
+  let polling = false;
+  let pollError = '';
+  let writeGeneration = 0;
+  let lastRoomRead = 0;
+  function applySnapshot(snapshot) {
+    if (snapshot.rooms.length !== allRooms.length || allRooms.some(room =>
+      !snapshot.rooms.some(source => source.number === room.number))) {
+      throw new Error('シートと画面の客室番号が一致しません。');
+    }
+    const changed = [];
+    for (const incoming of snapshot.rooms) {
+      const room = allRooms.find(item => item.number === incoming.number);
+      if (Object.keys(incoming).some(key => JSON.stringify(incoming[key]) !== JSON.stringify(room[key]))) changed.push(room);
+      Object.assign(room, incoming);
+    }
+    version = snapshot.version;
+    fields.pre.choices = snapshot.inspectorChoices;
+    fields.post.choices = snapshot.confirmationChoices;
+    date = snapshot.date;
+    ready = true;
+    lastRoomRead = Date.now();
+    root.querySelector('.msd-panes').hidden = false;
+    for (const header of root.querySelectorAll('.mh-date-band')) {
+      setHubDate(header.querySelector('.mh-target-date'), date);
+      header.querySelector('.mh-weather')?.setAttribute('hidden', '');
+    }
+    if (!selected) showFloor(activeFloor || '1', '105');
+    else {
+      for (const room of changed) {
+        const button = list.querySelector('[data-room="' + room.number + '"]');
+        if (!button) continue;
+        const focused = document.activeElement === button;
+        const row = button.closest('li');
+        row.insertAdjacentHTML('beforebegin', roomRow(room, selected.number));
+        if (focused) row.previousElementSibling.firstElementChild.focus({preventScroll:true});
+        row.remove();
+      }
+      if (changed.includes(selected)) selectRoom(selected);
+    }
+    renderMap();
+    mapTime.textContent = mapClock.format(new Date()) + ' 取得';
+  }
+  let roomRead;
+  function readRoomSnapshot() {
+    if (!roomRead) roomRead = run('loadServiceHubTrial').finally(() => { roomRead = null; });
+    return roomRead;
+  }
+  function refreshMap() {
+    if (busy) return Promise.resolve();
+    if (pendingLoad) return pendingLoad;
+    syncText.textContent = '客室データを読み込んでいます。';
+    const generation = writeGeneration;
+    pendingLoad = readRoomSnapshot().then(snapshot => {
+      if (generation !== writeGeneration) {
+        if (syncText.textContent === '客室データを読み込んでいます。') syncText.textContent = '';
+        return;
+      }
+      applySnapshot(snapshot);
+      syncText.textContent = '';
+      mapError.textContent = '';
+    }).catch(error => {
+      const message = error?.message || '客室データを取得できませんでした。';
+      syncText.textContent = message;
+      mapError.textContent = message;
+    }).finally(() => { pendingLoad = null; });
+    return pendingLoad;
+  }
+
+  const inspectionPanel = root.querySelector('[data-page-panel="inspection"]');
+  const roomScreen = root.closest('[data-screen]');
+  function canPollInspection() {
+    return ready && !document.hidden && !roomScreen.hidden && !inspectionPanel.hidden &&
+      !busy && !pendingLoad && !pendingChecks.size && !root.querySelector('dialog[open]');
+  }
+
+  async function pollInspection() {
+    if (polling || !canPollInspection()) return;
+    const generation = writeGeneration;
+    polling = true;
+    try {
+      const snapshot = await readRoomSnapshot();
+      if (generation !== writeGeneration || !canPollInspection()) return;
+      const unchanged = snapshot.date === date &&
+        JSON.stringify(snapshot.inspectorChoices) === JSON.stringify(fields.pre.choices) &&
+        JSON.stringify(snapshot.confirmationChoices) === JSON.stringify(fields.post.choices) &&
+        snapshot.rooms.length === allRooms.length && snapshot.rooms.every(incoming => {
+          const room = allRooms.find(item => item.number === incoming.number);
+          return room && Object.keys(incoming).every(key => JSON.stringify(incoming[key]) === JSON.stringify(room[key]));
+        });
+      if (unchanged) version = snapshot.version;
+      else applySnapshot(snapshot);
+      lastRoomRead = Date.now();
+      if (pollError && syncText.textContent === pollError) syncText.textContent = '';
+      pollError = '';
+    } catch (error) {
+      if (generation === writeGeneration && canPollInspection() && !syncText.textContent.includes('保存未確認')) {
+        pollError = error?.message || '客室データを更新できませんでした。次の自動更新で再試行します。';
+        syncText.textContent = pollError;
+      }
+    } finally {
+      polling = false;
+    }
+  }
+  window.setInterval(pollInspection, 30000);
+
+  function saveRoom(room, field, value, pending) {
+    writeGeneration++;
+    const editDate = date;
+    let edits = pendingFields.get(room.number);
+    const edit = {value};
+    if (!field.startsWith('check')) {
+      if (!edits) pendingFields.set(room.number, edits = new Map());
+      edits.set(field, edit);
+      showFloor(activeFloor, selected.number);
+      renderMap();
+    }
+    const operation = writeTail.then(() => pending?.covered ? true : persistRoom(room, field, value, pending, editDate)).finally(() => {
+      if (edits?.get(field) !== edit) return;
+      edits.delete(field);
+      if (!edits.size) pendingFields.delete(room.number);
+      showFloor(activeFloor, selected.number);
+      renderMap();
+    });
+    writeTail = operation.catch(() => false);
+    return operation;
+  }
+
+  async function persistRoom(room, field, value, pending, editDate) {
+    if (pendingLoad) await pendingLoad;
+    if (!ready) return false;
+    busy = true;
+    syncText.textContent = '保存中…';
+    noteEditor.querySelector('[data-room-note-error]').textContent = '';
+    const isCheck = field.startsWith('check');
+    const index = isCheck ? Number(field.slice(5)) : null;
+    const previous = isCheck ? room.checks[index] : room[field];
+    const key = room.number + ':' + field;
+    try {
+      if (editDate !== date) throw new Error('日付が変わりました。');
+      const result = await run('saveServiceHubTrial', {room:room.number, field, value,
+        previous:isCheck ? room.checks[index] : room[field], version, date, compact:isCheck,
+        completeChecks:field === 'post' && pending?.size > 0});
+      if (isCheck) {
+        version = result.version;
+        date = result.date;
+        room.checks[index] = value;
+      } else {
+        applySnapshot(result);
+      }
+      syncText.textContent = '保存しました。';
+      failedEdits.get(key)?.remove();
+      failedEdits.delete(key);
+      return true;
+    } catch (error) {
+      failedEdits.get(key)?.remove();
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      const label = isCheck ? checklist[index] : ({pre:'事前点検', post:'出発後確認', note:'備考', arrived:'到着', departed:'出発'})[field];
+      retry.textContent = room.number + '号室 ' + label + ' の保存を再試行';
+      retry.addEventListener('click', async () => {
+        if (busy || retry.disabled) return;
+        retry.disabled = true;
+        try {
+          const snapshot = await run('loadServiceHubTrial');
+          if (busy || failedEdits.get(key) !== retry) return;
+          const current = snapshot.rooms.find(item => item.number === room.number);
+          const actual = isCheck ? current?.checks[index] : current?.[field];
+          if (snapshot.date !== editDate || (actual !== previous && actual !== value)) {
+            syncText.textContent = '日付または内容が変わりました。最新の状態を確認してください。';
+            return;
+          }
+          applySnapshot(snapshot);
+          void saveRoom(room, field, value);
+        } catch (error) {
+          syncText.textContent = error.message;
+        } finally { retry.disabled = false; }
+      });
+      failedEdits.set(key, retry);
+      retries.append(retry);
+      syncText.textContent = room.number + '号室 保存未確認。' + (error?.message || '保存できませんでした。');
+      noteEditor.querySelector('[data-room-note-error]').textContent = syncText.textContent;
+      if (!field.startsWith('check')) showFloor(activeFloor, selected.number);
+      return false;
+    } finally {
+      busy = false;
+      if (field === 'post' && pending?.size) {
+        for (const [key, item] of pending) {
+          if (pendingChecks.get(key) === item) pendingChecks.delete(key);
+        }
+        if (selected === room) selectRoom(room);
+      }
+    }
+  }
+
+  root.querySelector('[data-refresh-map]').addEventListener('click', refreshMap);
+
+  function showPage(page) {
+    pagePanels.forEach(panel => { panel.hidden = panel.dataset.pagePanel !== page; });
+    if (page === 'map') renderMap();
+    if (!ready || Date.now() - lastRoomRead >= 15000) void refreshMap();
+  }
+
+  function selectRoom(room) {
+    const roomChanged = selected !== room;
+    selected = room;
+    list.querySelectorAll('[data-room]').forEach(button => {
+      button.setAttribute('aria-pressed', String(button.dataset.room === room.number));
+    });
+    details.innerHTML = detail(displayedRoom(room));
+    for (const input of details.querySelectorAll('[data-check]')) {
+      const pending = pendingChecks.get(room.number + ':' + input.dataset.check);
+      if (pending) input.checked = pending.value;
+    }
+    details.querySelector('[data-room-note-text]').textContent = room.note || '—';
+    window.lucide?.createIcons({ attrs: { width: 16, height: 16, 'stroke-width': 1.5 } });
+    if (roomChanged) details.scrollTop = 0;
+  }
+
+  const roomColumns = '<div class="msd-columns" aria-hidden="true"><span>客室・状況</span><span>芳名・担当・会場</span><span>事前点検</span><span>出発後確認</span></div>';
+
+  function showFloor(floor, preferredRoom) {
+    activeFloor = floor;
+    const fullView = floor === 'all';
+    const visibleRooms = fullView ? allRooms : floorRooms[Number(floor) - 1];
+    const nextRoom = visibleRooms.find(room => room.number === preferredRoom) || visibleRooms[0];
+    const renderList = rooms => `${roomColumns}<ul class="msd-rooms">${rooms.map(room => roomRow(room, nextRoom.number)).join('')}</ul>`;
+
+    floorButtons.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.floor === floor)));
+    count.textContent = `${visibleRooms.length}室`;
+    list.innerHTML = fullView ? floorRooms.map(renderList).join('') : renderList(visibleRooms);
+    selectRoom(nextRoom);
+  }
+
+  function openRoom(room) {
+    showFloor(room[0], room);
+    openInspection();
+    list.querySelector(`[data-room="${room}"]`)?.focus();
+  }
+
+  map.addEventListener('click', event => {
+    const button = event.target.closest('[data-map-room]');
+    if (button) openRoom(button.dataset.mapRoom);
+  });
+
+  floorButtons.forEach(button => button.addEventListener('click', () => {
+    if (activeFloor === button.dataset.floor) return;
+    showFloor(button.dataset.floor, selected.number);
+  }));
+  list.addEventListener('click', event => {
+    const button = event.target.closest('[data-room]');
+    if (!button) return;
+    selectRoom(allRooms.find(room => room.number === button.dataset.room));
+  });
+  details.addEventListener('change', async event => {
+    if (event.target.matches('[data-check]')) {
+      const index = Number(event.target.dataset.check);
+      const room = selected;
+      const key = room.number + ':' + index;
+      const pending = { value: event.target.checked };
+      pendingChecks.set(key, pending);
+      details.querySelector('[data-field="post"]').disabled = !canSelectPost(room);
+      try {
+        await saveRoom(room, 'check' + index, pending.value, pending);
+      } finally {
+        if (!pending.covered && pendingChecks.get(key) === pending) {
+          pendingChecks.delete(key);
+          const checkbox = details.querySelector('[data-check="' + index + '"]');
+          if (selected === room && checkbox) checkbox.checked = !!room.checks?.[index];
+        }
+        if (selected === room) details.querySelector('[data-field="post"]').disabled = !canSelectPost(room);
+      }
+      return;
+    }
+    if (!event.target.matches('[data-arrival], [data-departure]')) return;
+    const field = event.target.matches('[data-arrival]') ? 'arrived' : 'departed';
+    const nextValue = event.target.checked;
+    event.target.checked = !!selected[field];
+    if (administratorView) await saveRoom(selected, field, nextValue);
+  });
+  noteEditor.querySelector('form').addEventListener('submit', async event => {
+    if (event.submitter?.value !== 'save') return;
+    event.preventDefault();
+    const button = event.submitter;
+    const value = noteInput.value;
+    button.disabled = true;
+    try {
+      noteEditor.close();
+      void saveRoom(selected, 'note', value);
+    } finally {
+      button.disabled = false;
+    }
+  });
+  details.addEventListener('click', event => {
+    if (!ready) return;
+    if (event.target.closest('[data-note-edit]')) {
+      noteEditor.querySelector('[data-room-note-error]').textContent = '';
+      noteEditor.querySelector('h3').textContent = selected.number + '号室の備考';
+      noteInput.value = selected.note || '';
+      noteEditor.showModal();
+      return;
+    }
+    const button = event.target.closest('[data-field]');
+    if (!button || button.disabled) return;
+    editingField = button.dataset.field;
+    const field = fields[editingField];
+    pickerTitle.textContent = `${selected.number}号室の${field.name}`;
+    const selectedValue = selected[editingField] || '';
+    choices.innerHTML = ['', ...field.choices].map(value =>
+      `<button type="button" data-option="${safe(value)}" aria-pressed="${value === selectedValue}">${safe(value || '登録なし')}</button>`
+    ).join('');
+    picker.showModal();
+  });
+  choices.addEventListener('click', async event => {
+    const button = event.target.closest('[data-option]');
+    if (!button) return;
+    const room = selected;
+    const field = editingField;
+    if (field === 'post' && !canSelectPost(room)) {
+      picker.close();
+      return;
+    }
+    picker.close();
+    const batch = new Map();
+    if (field === 'post') {
+      for (let index = 0; index < 4; index++) {
+        const key = room.number + ':' + index;
+        const pending = pendingChecks.get(key);
+        if (pending?.value === true && !pending.covered) {
+          pending.covered = true;
+          batch.set(key, pending);
+        }
+      }
+    }
+    await saveRoom(room, field, button.dataset.option, batch);
+    details.querySelector(`[data-field="${editingField}"]`)?.focus();
+  });
+  showFloor('1', '105');
+  return {
+    showPage, openRoom, invalidate() { lastRoomRead = 0; },
+    setAdministratorView(enabled) {
+      administratorView = enabled;
+      selectRoom(selected);
+    },
+    pendingPost: () => allRooms.filter(needsPost).map(room => room.number)
+  };
+}
+
+
+(() => {
+  const hub = document.getElementById("matsudaya-service-hub");
+  const serviceWorkflow=hub.querySelector("#assignee-wizard").demoWorkflow;
+  const screens = [...hub.querySelectorAll('[data-screen]')];
+  const nav = [...hub.querySelectorAll('.mh-nav [data-go]')];
+  const roomInspection = createRoomInspection(hub.querySelector('#matsudaya-status-design'), () => openScreen('rooms'));
+  const importPanel = hub.querySelector('#hub-set-import');
+  const importButton = importPanel.querySelector('button');
+  importButton.addEventListener('click', async () => {
+    if (hub.dataset.staffMode !== 'front' || importButton.disabled) return;
+    importButton.disabled = true;
+    const status = importPanel.querySelector('[role=status]');
+    status.textContent = '客室台帳を確認しています…';
+    try {
+      const result = await pagesConnection.importSetSheet();
+      status.textContent = result ? (result.warnings ? '取り込みました。一部に要確認の項目があります。' : '取り込みました。') : '';
+      if (result) roomInspection.invalidate();
+    } catch (error) {
+      status.textContent = error.message;
+    } finally { importButton.disabled = false; }
+  });
+  const modeButtons = hub.querySelectorAll('[data-demo-mode]');
+  const frontDialog = hub.querySelector('.mh-front-code');
+  const frontForm = frontDialog.querySelector('form');
+  const frontInput = frontDialog.querySelector('input');
+  const frontError = frontDialog.querySelector('[role="alert"]');
+  const frontSubmit = frontForm.querySelector('[type="submit"]');
+  const frontVerifier = '024e63205c8af97bebb3812e14d3506742952aa2021df17dbd8ae9a5fea49888';
+  let frontAttempt = 0;
+  function setStaffMode(mode) {
+    hub.dataset.staffMode = mode;
+    hub.querySelector('#hub-set-import').hidden = mode !== 'front';
+    roomInspection.setAdministratorView(mode === 'front');
+    modeButtons.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.demoMode === mode)));
+  }
+  const rememberFront = hub.querySelector('[data-remember-front]');
+  const frontKey = 'matsudaya-hub-front-device';
+  function storeFrontMode() {
+    try {
+      if (rememberFront.checked && hub.dataset.staffMode === 'front') localStorage.setItem(frontKey, 'front');
+      else localStorage.removeItem(frontKey);
+    } catch {}
+  }
+  rememberFront.addEventListener('change', storeFrontMode);
+  try {
+    rememberFront.checked = localStorage.getItem(frontKey) === 'front';
+    if (rememberFront.checked) setStaffMode('front');
+  } catch {}
+  modeButtons.forEach(button => button.addEventListener('click', () => {
+    if (button.getAttribute('aria-pressed') === 'true') return;
+    if (button.dataset.demoMode === 'service') {
+      setStaffMode('service');
+      storeFrontMode();
+      return;
+    }
+    frontAttempt++;
+    frontForm.reset();
+    frontError.textContent = '';
+    frontSubmit.disabled = false;
+    frontDialog.showModal();
+  }));
+  frontDialog.querySelector('[data-front-cancel]').addEventListener('click', () => { frontAttempt++; frontDialog.close(); });
+  frontDialog.addEventListener('cancel', () => { frontAttempt++; });
+  frontDialog.addEventListener('close', () => frontForm.reset());
+  frontForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (frontSubmit.disabled) return;
+    const attempt = ++frontAttempt;
+    frontSubmit.disabled = true;
+    frontError.textContent = '';
+    try {
+      const bytes = new TextEncoder().encode('matsudaya-front-demo:' + frontInput.value);
+      const digest = await crypto.subtle.digest('SHA-256', bytes);
+      if (attempt !== frontAttempt || !frontDialog.open) return;
+      const entered = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+      if (entered === frontVerifier) {
+        setStaffMode('front');
+        storeFrontMode();
+        frontDialog.close();
+      } else {
+        frontError.textContent = 'パスコードが違います。';
+        frontInput.select();
+      }
+    } catch {
+      if (attempt === frontAttempt && frontDialog.open) frontError.textContent = 'この環境ではパスコードを照合できませんでした。';
+    } finally {
+      if (attempt === frontAttempt) frontSubmit.disabled = false;
+    }
+  });
+  hub.querySelectorAll('[data-mh-page]').forEach(header => mountHubDateBand(header, header.dataset.mhPage));
+
+  const handoverRows = new Map();
+  const handoverList = hub.querySelector('[data-home-handover]');
+  const handoverTemplate = hub.querySelector('[data-home-handover-row]');
+  const handoverReader = hub.querySelector('.mh-handover-reader');
+
+  function fitHandoverPreview(text, full) {
+    full.hidden = true;
+    if (!text.classList.contains('mh-muted') && text.scrollHeight > text.clientHeight + 1) full.hidden = false;
+  }
+
+  let handoverWidth;
+  new ResizeObserver(([entry]) => {
+    const width = entry.contentRect.width;
+    if (width === handoverWidth) return;
+    handoverWidth = width;
+    for (const view of handoverList.querySelectorAll('.mh-handover-view')) {
+      fitHandoverPreview(view.querySelector('p'), view.querySelector('.mh-handover-full'));
+    }
+  }).observe(handoverList);
+
+  function appendHomeHandoverRow(id, index) {
+    const row = handoverTemplate.content.firstElementChild.cloneNode(true);
+    const view = row.querySelector('.mh-handover-view');
+    const text = view.querySelector('p');
+    const full = view.querySelector('.mh-handover-full');
+    const edit = view.querySelector('.mh-home-pencil');
+    const form = row.querySelector('form');
+    const input = form.querySelector('textarea');
+    const alert = form.querySelector('[role=alert]');
+    const cancel = form.querySelector('[type=button]');
+    const save = form.querySelector('[type=submit]');
+    const label = '申し送り ' + (index + 1) + '件目';
+    edit.setAttribute('aria-label', label + 'を編集');
+    full.setAttribute('aria-label', label + 'の全文を読む');
+    input.setAttribute('aria-label', label + 'の本文');
+    let latest = '';
+    let previous = '';
+
+    function refresh(value) {
+      latest = value;
+      const empty = !value.trim();
+      text.textContent = empty ? '申し送りを書く' : value;
+      text.classList.toggle('mh-muted', empty);
+      fitHandoverPreview(text, full);
+    }
+
+    function closeEditor() {
+      view.hidden = false;
+      form.hidden = true;
+      fitHandoverPreview(text, full);
+      edit.focus();
+    }
+
+    full.addEventListener('click', () => {
+      handoverReader.querySelector('h2').textContent = label;
+      const body = handoverReader.querySelector('[data-home-handover-body]');
+      body.textContent = latest;
+      handoverReader.showModal();
+      body.scrollTop = 0;
+    });
+    edit.addEventListener('click', () => {
+      previous = latest;
+      input.value = latest;
+      alert.textContent = '';
+      view.hidden = true;
+      form.hidden = false;
+      input.focus();
+    });
+    cancel.addEventListener('click', closeEditor);
+    let editingDate;
+    edit.addEventListener('click',()=>{editingDate=meetingConnection.today();});
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (save.disabled) return;
+      save.disabled = cancel.disabled = input.readOnly = true;
+      alert.textContent = '';
+      try {
+        const result = await serviceWorkflow.saveHomeHandover(id, input.value, previous, editingDate);
+        refresh(result.text);
+        closeEditor();
+      } catch (error) {
+        alert.textContent = error.message || '申し送りを保存できませんでした。';
+        input.focus();
+      } finally {
+        save.disabled = cancel.disabled = input.readOnly = false;
+      }
+    });
+    handoverList.append(row);
+    handoverRows.set(id, refresh);
+    return refresh;
+  }
+
+  const homePage=hub.querySelector('.mh-home');
+  const meetingNotice=document.createElement('div');
+  meetingNotice.hidden=true;
+  meetingNotice.style.cssText='margin:8px 16px';
+  meetingNotice.setAttribute('role','status');
+  homePage.querySelector('.mh-date-band').after(meetingNotice);
+  async function refreshMeetingHome() {
+    await serviceWorkflow.refreshHome();
+    if(!homePage.hidden && !hub.querySelector('dialog[open]'))renderHome();
+  }
+
+  let homeRenderKey;
+  function renderHome() {
+    const data = serviceWorkflow.homeData();
+    setHubDate(homePage.querySelector('.mh-target-date'), data.date);
+    meetingNotice.replaceChildren(document.createTextNode(data.error || (data.attendanceDraftWarning?'出勤者が未確認です':'')));
+    meetingNotice.hidden=!data.error&&!data.attendanceDraftWarning;
+    if(data.attendanceDraftWarning&&!data.error){
+      const edit=document.createElement('button');
+      edit.type='button';
+      edit.className='mh-action';
+      edit.dataset.go='attendance';
+      edit.dataset.homeAction='attendance';
+      edit.textContent='本日の出勤者を登録';
+      meetingNotice.append(' ',edit);
+    }
+    if(data.error&&!meetingConnection.registration()){
+      const link=document.createElement('a');
+      link.href=meetingConnection.url;
+      link.target='_blank';
+      link.rel='noopener';
+      link.textContent='担当割りアプリを開く';
+      meetingNotice.append(' ',link);
+    }
+    for(const [id,update] of handoverRows) if(!data.handover.some(note=>note.id===id)) update('');
+    const pending = roomInspection.pendingPost();
+    const renderKey=JSON.stringify([data,pending,Boolean(meetingConnection.registration())]);
+    if(homeRenderKey===renderKey)return;
+    homeRenderKey=renderKey;
+    const attendance = data.attendance.map(([label, names]) => {
+      const row = document.createElement('div');
+      const term = document.createElement('dt');
+      term.textContent = label;
+      const description = document.createElement('dd');
+      description.textContent = names || '—';
+      row.append(term, description);
+      return row;
+    });
+    hub.querySelector('[data-home-attendance]').replaceChildren(...attendance);
+    data.handover.forEach(({id, text}, index) => {
+      const refresh = handoverRows.get(id) || appendHomeHandoverRow(id, index);
+      refresh(text);
+    });
+    const {done, total, remaining} = data.completion;
+    hub.querySelector('[data-home-completed]').textContent = `${done}/${total}`;
+    const meter = hub.querySelector('[data-home-meter]');
+    meter.max = total || 1;
+    meter.value = done;
+    const remainingDetails = hub.querySelector('[data-home-remaining]');
+    remainingDetails.hidden = remaining.length === 0;
+    if (remainingDetails.hidden) remainingDetails.open = false;
+    hub.querySelector('[data-home-remaining-label]').textContent = `残り${remaining.length}件の業務`;
+    hub.querySelector('[data-home-remaining-list]').replaceChildren(...remaining.map(name => {
+      const item = document.createElement('li');
+      item.textContent = name;
+      return item;
+    }));
+    hub.querySelector('[data-home-pending-count]').textContent = `${pending.length}室`;
+    hub.querySelector('[data-home-pending]').replaceChildren(...pending.map(number => {
+      const item = document.createElement('li');
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = number;
+      button.setAttribute('aria-label', `${number}号室の点検を開く`);
+      button.addEventListener('click', () => roomInspection.openRoom(number));
+      item.append(button);
+      return item;
+    }));
+    if (window.lucide) window.lucide.createIcons({ attrs: { width: 16, height: 16, 'stroke-width': 1.5 } });
+  }
+
+  const shiftScreen=hub.querySelector('[data-screen="shifts"]');
+  const shiftTabs=shiftScreen.querySelector('#hub-shift-tabs');
+  shiftScreen.querySelector('.mh-date-band-main .mh-weather').replaceWith(shiftTabs.parentElement);
+  const shiftUpdate=shiftScreen.querySelector('[data-shift-update]');
+  const shiftUpdated=shiftScreen.querySelector('[data-shift-updated]');
+  const shiftStatus=shiftScreen.querySelector('[data-shift-status]');
+  const shiftTable=shiftScreen.querySelector('#hub-shift-table');
+  const shiftFreshMs=30*60*1000;
+  let shiftMonths=[];
+  let openedShiftMode;
+  let warmingShifts=false;
+  let shiftRequest=0;
+  let activeSheet=null;
+  let shiftTabsKey=null;
+  const shiftCache=new Map();
+  const shiftPending=new Map();
+  const shiftPositions=new Map();
+  function rememberShiftPosition(){
+    if(activeSheet!==null&&shiftTable.firstElementChild)shiftPositions.set(activeSheet,[shiftTable.scrollLeft,shiftTable.scrollTop]);
+  }
+  function fetchShiftSnapshot(id){
+    if(shiftPending.has(id))return shiftPending.get(id);
+    const started=performance.now();
+    let responseTiming;
+    const pending=pagesConnection.call('shiftSchedule',id,timing=>{responseTiming=timing;}).then(result=>{
+      if(result.months.some(item=>item.id===result.sheet?.id&&item.name==='シフト')){
+        performance.clearMeasures('shift-overview-fetch');
+        const timing=performance.measure('shift-overview-fetch',{start:started,end:performance.now()});
+        console.info('shift-overview-fetch',Math.round(timing.duration),'ms',
+          'response',Math.round(responseTiming?.wait ?? 0),'ms',
+          'body',Math.round(responseTiming?.body ?? 0),'ms');
+      }
+      shiftMonths=result.months;
+      const sheetId=result.sheet?.id ?? id;
+      const key=JSON.stringify(result.sheet);
+      const previous=shiftCache.get(sheetId);
+      const snapshot=previous?.key===key ? previous : {key};
+      snapshot.result=result;
+      snapshot.checkedAt=Date.now();
+      shiftCache.set(id,snapshot);
+      shiftCache.set(sheetId,snapshot);
+      return snapshot;
+    }).finally(()=>shiftPending.delete(id));
+    shiftPending.set(id,pending);
+    return pending;
+  }
+  async function loadShiftSchedule(id,force=false){
+    const request=++shiftRequest;
+    rememberShiftPosition();
+    const cached=shiftCache.get(id);
+    if(cached)showShiftSnapshot(cached);
+    else {
+      activeSheet=null;
+      shiftUpdate.disabled=true;
+      shiftUpdated.textContent='';
+      shiftTable.replaceChildren();
+      selectShiftTab(id);
+      shiftStatus.textContent='シフト表を読み込んでいます…';
+    }
+    if(!force&&isShiftFresh(id,cached))return;
+    shiftUpdate.disabled=true;
+    if(force)shiftStatus.textContent='更新しています…';
+    try {
+      const snapshot=await fetchShiftSnapshot(id);
+      if(request!==shiftRequest||shiftScreen.hidden)return;
+      rememberShiftPosition();
+      showShiftSnapshot(snapshot);
+    } catch(error){
+      if(error.accessDenied){
+        shiftCache.clear();
+        shiftPositions.clear();
+        activeSheet=null;
+        shiftTable.replaceChildren();
+        shiftTabs.replaceChildren();
+        shiftTabsKey=null;
+      }
+      if(request===shiftRequest)shiftStatus.textContent=error.message;
+    } finally {
+      if(request===shiftRequest)shiftUpdate.disabled=activeSheet===null;
+    }
+  }
+  function selectShiftTab(id){
+    for(const button of shiftTabs.children){
+      button.setAttribute('aria-pressed',String(button.dataset.sheetId===String(id)));
+    }
+  }
+  function defaultShiftId(){
+    const service=shiftMonths.find(item=>/^[0-9]{2}'[0-9]{1,2}s$/.test(item.name));
+    return (hub.dataset.staffMode!=='front'&&service || shiftMonths[0])?.id ?? null;
+  }
+  function isShiftFresh(id,snapshot){
+    return !!snapshot&&(shiftMonths.some(item=>item.id===id&&item.name==='シフト')||
+      Date.now()-snapshot.checkedAt<shiftFreshMs);
+  }
+  async function openShiftMenu(){
+    if(!shiftMonths.length){
+      shiftStatus.textContent='シフト表を読み込んでいます…';
+      try{await fetchShiftSnapshot(null);}
+      catch(error){shiftStatus.textContent=error.message;return;}
+    }
+    if(shiftScreen.hidden)return;
+    const mode=hub.dataset.staffMode||'service';
+    const id=openedShiftMode===mode&&activeSheet!==null?activeSheet:defaultShiftId();
+    openedShiftMode=mode;
+    void loadShiftSchedule(id);
+  }
+  async function warmShiftCache(){
+    if(warmingShifts||document.hidden||navigator.connection?.saveData||!await pagesConnection.isConnected())return;
+    if(warmingShifts)return;
+    warmingShifts=true;
+    try{
+      if(!shiftMonths.length)await fetchShiftSnapshot(null);
+      const ids=new Set([defaultShiftId(),shiftMonths.find(item=>item.name==='シフト')?.id,...shiftMonths.map(item=>item.id)]);
+      for(const id of ids){
+        if(document.hidden)break;
+        if(id==null||isShiftFresh(id,shiftCache.get(id)))continue;
+        try{
+          const snapshot=await fetchShiftSnapshot(id);
+          if(!shiftScreen.hidden&&activeSheet===id)showShiftSnapshot(snapshot);
+        }catch(error){if(error.accessDenied)break;}
+      }
+    }catch{}finally{warmingShifts=false;}
+  }
+  shiftUpdate.addEventListener('click',()=>{if(activeSheet!==null)void loadShiftSchedule(activeSheet,true);});
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)void warmShiftCache();});
+  window.setTimeout(warmShiftCache,2000);
+  window.setInterval(warmShiftCache,60000);
+  function showShiftSnapshot(snapshot){
+    const {result}=snapshot;
+    activeSheet=result.sheet?.id ?? null;
+    const tabsKey=JSON.stringify(result.months);
+    if(shiftTabsKey!==tabsKey){
+      const focusedId=shiftTabs.contains(document.activeElement)?document.activeElement.dataset.sheetId:null;
+      shiftTabs.replaceChildren(...result.months.map(item=>{
+        const button=document.createElement('button');
+        button.type='button';
+        button.className='mh-action';
+        button.dataset.sheetId=item.id;
+        button.textContent=item.name;
+        button.addEventListener('click',()=>void loadShiftSchedule(item.id));
+        return button;
+      }));
+      shiftTabsKey=tabsKey;
+      if(focusedId!==null)[...shiftTabs.children].find(button=>button.dataset.sheetId===focusedId)?.focus({preventScroll:true});
+    }
+    selectShiftTab(activeSheet);
+    shiftStatus.textContent=result.sheet ? '' : '当月のシフト表がありません。表示する月を選んでください。';
+    if(!result.sheet){shiftTable.replaceChildren();return;}
+    const today=meetingConnection.today();
+    if(!snapshot.table||snapshot.builtFor!==today){
+      const started=performance.now();
+      snapshot.table=buildShiftTable(result,today);
+      snapshot.builtFor=today;
+      if(result.months.some(item=>item.id===activeSheet&&item.name==='シフト')){
+        performance.clearMeasures('shift-overview-build');
+        const timing=performance.measure('shift-overview-build',{start:started,end:performance.now()});
+        console.info('shift-overview-build',Math.round(timing.duration),'ms');
+      }
+    }
+    shiftUpdated.textContent=new Intl.DateTimeFormat('ja-JP',{timeZone:'Asia/Tokyo',hour:'2-digit',minute:'2-digit'}).format(snapshot.checkedAt)+' 取得';
+    shiftUpdate.disabled=false;
+    if(shiftTable.firstElementChild===snapshot.table)return;
+    shiftTable.replaceChildren(snapshot.table);
+    const [left,top]=shiftPositions.get(activeSheet)||[0,0];
+    shiftTable.scrollLeft=left;
+    shiftTable.scrollTop=top;
+  }
+  function buildShiftTable(result,today){
+      const name=result.months.find(item=>item.id===result.sheet.id)?.name||'';
+      const monthTab=/^[0-9]{2}'[0-9]{1,2}(月|s)$/.test(name);
+      const table=document.createElement('table');
+      const {rows,backgrounds,colors,merges=[],frozenRows=3,frozenColumns=1,
+        visibleRows=rows.map((_,i)=>i),visibleColumns=(rows[0]||[]).map((_,i)=>i)}=result.sheet;
+      const fixedColumn=visibleColumns.find(col=>col<frozenColumns);
+      const isNameColumn=col=>col===fixedColumn||(monthTab&&col===33);
+      const columnsWithMergedText=new Set();
+      for(const [row,start,height,width] of merges){
+        if(!String(rows[row][start] ?? '').trim() || !visibleRows.some(y=>y>=row&&y<row+height))continue;
+        const columns=visibleColumns.filter(col=>col>=start&&col<start+width);
+        if(columns.length===1)columnsWithMergedText.add(columns[0]);
+      }
+      const emptyColumns=new Set(visibleColumns.filter(col=>!isNameColumn(col) &&
+        !columnsWithMergedText.has(col) && visibleRows.every(row=>!String(rows[row][col] ?? '').trim())));
+      const width=visibleColumns.reduce((total,col)=>total+(isNameColumn(col)?72:emptyColumns.has(col)?4.4:44),0);
+      table.style.setProperty('--shift-grid-width', width+'px');
+      const cols=document.createElement('colgroup');
+      for(const col of visibleColumns){
+        const node=document.createElement('col');
+        if(isNameColumn(col))node.className='shift-name';
+        if(emptyColumns.has(col))node.style.width='4.4px';
+        cols.append(node);
+      }
+      table.append(cols);
+      const head=table.createTHead(), body=table.createTBody();
+      const current=monthTab&&name.slice(0,-1)===today.slice(2,4)+"'"+Number(today.slice(5,7));
+      const todayColumn=current?visibleColumns.find(col=>col>0&&col<=31&&rows[0][col]===String(Number(today.slice(-2)))):undefined;
+      const mergedCells=new Map();
+      for(const [row,col,height,width] of merges){
+        const bottom=Math.min(row+height,row<frozenRows?frozenRows:rows.length);
+        const ys=visibleRows.filter(y=>y>=row&&y<bottom);
+        const xs=visibleColumns.filter(x=>x>=col&&x<col+width);
+        for(const y of ys)for(const x of xs){
+          mergedCells.set(y+':'+x,y===ys[0]&&x===xs[0]?{height:ys.length,width:xs.length,row,col}:null);
+        }
+      }
+      const canvas=document.createElement('canvas').getContext('2d');
+      if(canvas)canvas.font='13px '+getComputedStyle(shiftTable).fontFamily;
+      const textWidths=new Map();
+      visibleRows.forEach(index=>{
+        const tr=(index<frozenRows?head:body).insertRow();
+        if(index>=frozenRows && visibleColumns.every(col=>!mergedCells.has(index+':'+col) && !String(rows[index][col] ?? '').trim())) {
+          tr.className='shift-empty-row';
+        }
+        visibleColumns.forEach(col=>{
+          const merge=mergedCells.get(index+':'+col);
+          if(merge===null)return;
+          const value=rows[merge?.row??index][merge?.col??col];
+          const cell=document.createElement(index<frozenRows||col===fixedColumn?'th':'td');
+          cell.textContent=value;
+          if(col===fixedColumn)cell.className='shift-fixed';
+          if(emptyColumns.has(col)&&(!merge||merge.width===1))cell.classList.add('shift-empty-column');
+          if(merge){cell.rowSpan=merge.height;cell.colSpan=merge.width;}
+          if(backgrounds?.[merge?.row??index]?.[merge?.col??col])cell.style.backgroundColor=backgrounds[merge?.row??index][merge?.col??col];
+          if(colors?.[merge?.row??index]?.[merge?.col??col])cell.style.color=colors[merge?.row??index][merge?.col??col];
+          if(col===todayColumn&&cell.colSpan===1&&index!==0)cell.classList.add('shift-current');
+          if(value)cell.title=value;
+          if(index===0&&col>0&&col<=31&&current&&value===String(Number(today.slice(-2))))cell.setAttribute('aria-current','date');
+          if(canvas && value && index>=frozenRows && col!==fixedColumn && !merge){
+            const text=String(value).trim().replace(/\s+/g,' ');
+            const available=(isNameColumn(col)?72:44)-10;
+            if(!textWidths.has(text))textWidths.set(text,canvas.measureText(text).width);
+            const width=textWidths.get(text);
+            if(width>available){
+              cell.classList.add('shift-fit-code');
+              const fitted=Math.floor(130*available/width)/10;
+              cell.style.fontSize=Math.max(8,fitted)+'px';
+              if(fitted<8)cell.addEventListener('click',()=>window.alert(cell.title));
+            }
+          }
+          tr.append(cell);
+        });
+      });
+      return table;
+  }
+  let pendingScreen;
+  hub.addEventListener('assignment-idle', () => {
+    if (!pendingScreen || serviceWorkflow.isBusy()) return;
+    const destination = pendingScreen;
+    pendingScreen = null;
+    openScreen(...destination);
+  });
+  function openScreen(name, shortcut, requestedDate, requestedIntent) {
+    if (serviceWorkflow.isBusy()) {
+      pendingScreen = [name, shortcut, requestedDate, requestedIntent];
+      return false;
+    }
+    const opensService = name === 'attendance' || name === 'assign' || name === 'progress';
+    const opensRooms = name === 'rooms' || name === 'map';
+    for (const screen of screens) screen.hidden = screen.dataset.screen !== (opensService ? 'service' : opensRooms ? 'rooms' : name);
+    if (name === 'shifts') void openShiftMenu();
+    if (opensRooms) roomInspection.showPage(name === 'map' ? 'map' : 'inspection');
+    if (opensService) serviceWorkflow.open(name === 'progress' ? 'view' : name, shortcut, requestedDate, requestedIntent);
+    if (name === 'home') {
+      hub.querySelector('[data-home-remaining]').open = false;
+      renderHome();
+      void refreshMeetingHome();
+    }
+    hub.querySelector('.mh-main').scrollTop = 0;
+    for (const button of nav) {
+      if (button.dataset.go === name) button.setAttribute('aria-current', 'page');
+      else button.removeAttribute('aria-current');
+    }
+  }
+
+  hub.addEventListener('assignment-entry', ({detail}) => {
+    if (!pendingScreen) openScreen(detail.name, undefined, detail.date, detail.intent);
+  });
+  hub.addEventListener('click', (event) => {
+    const route = event.target.closest('[data-go]');
+    if (route) {
+      const page = route.dataset.go;
+      const opened = openScreen(page, route.dataset.homeAction);
+      if (opened !== false && !nav.includes(route) && !hub.querySelector('dialog[open]')) nav.find((button) => button.dataset.go === page).focus();
+    }
+  });
+  renderHome();
+  void refreshMeetingHome();
+  window.addEventListener('storage', event=>{
+    if(event.key!==meetingConnection.registrationKey)return;
+    if(!homePage.hidden) void refreshMeetingHome();
+    else if(!hub.querySelector('.mh-service-screen').hidden && !hub.querySelector('dialog[open]')){
+      const active=nav.find(button=>button.getAttribute('aria-current')==='page');
+      if(active)openScreen(active.dataset.go);
+    }
+  });
+  window.setInterval(()=>{
+    if(!document.hidden&&!homePage.hidden&&!hub.querySelector('dialog[open]')&&(
+      homePage.querySelector('.mh-target-date').dateTime!==meetingConnection.today() ||
+      (!meetingNotice.hidden&&meetingConnection.registration()))) void refreshMeetingHome();
+  },15000);
+})();
