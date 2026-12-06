@@ -413,7 +413,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
 
 
 (()=>{
- const root=document.getElementById('assignee-wizard');const data=JSON.parse(document.getElementById('aw-source').textContent);const removedTasks=new Set(["task-13","task-17","task-18"]);
+ const root=document.getElementById('assignee-wizard');const data=JSON.parse(document.getElementById('aw-source').textContent);const removedTasks=new Set(["task-13","task-17","task-18","common-22"]);
  const hiddenTasks=new Set(['task-14','task-15','task-23','task-24','task-25']);
  const renamedTasks={'task-16':'２階片付け','common-21':'呈茶／ご案内'};
  const allTasks=data.tasks.filter(task=>!removedTasks.has(task.id)&&!hiddenTasks.has(task.id));
