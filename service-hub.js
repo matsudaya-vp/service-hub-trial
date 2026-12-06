@@ -19,6 +19,7 @@ const pagesConnection = (() => {
     const started = onTiming ? performance.now() : 0;
     const result = await fetch(api, {
       method: 'POST', credentials: 'omit', cache: 'no-store', redirect: 'follow',
+      ...(action === 'load' ? { signal:AbortSignal.timeout(20000) } : {}),
       headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
       body: JSON.stringify({ action, ...payload })
     });
@@ -1706,15 +1707,17 @@ function createRoomInspection(root, openInspection) {
     pendingLoad = readRoomSnapshot().then(snapshot => {
       if (generation !== writeGeneration) {
         if (syncText.textContent === '客室データを読み込んでいます。') syncText.textContent = '';
-        return;
+        return false;
       }
       applySnapshot(snapshot);
       syncText.textContent = '';
       mapError.textContent = '';
+      return true;
     }).catch(error => {
       const message = error?.message || '客室データを取得できませんでした。';
       syncText.textContent = message;
       mapError.textContent = message;
+      return false;
     }).finally(() => { pendingLoad = null; });
     return pendingLoad;
   }
@@ -2087,7 +2090,12 @@ function createRoomInspection(root, openInspection) {
       administratorView = enabled;
       selectRoom(selected);
     },
-    pendingPost: () => allRooms.filter(needsPost).map(room => room.number)
+    async loadPendingPost(today) {
+      if (!ready || date !== today || Date.now() - lastRoomRead >= 15000) {
+        if (!await refreshMap()) return null;
+      }
+      return date === today ? allRooms.filter(needsPost).map(room => room.number) : null;
+    }
   };
 }
 
@@ -2310,8 +2318,7 @@ function createRoomInspection(root, openInspection) {
       meetingNotice.append(' ',link);
     }
     for(const [id,update] of handoverRows) if(!data.handover.some(note=>note.id===id)) update('');
-    const pending = roomInspection.pendingPost();
-    const renderKey=JSON.stringify([data,pending,Boolean(meetingConnection.registration())]);
+    const renderKey=JSON.stringify([data,Boolean(meetingConnection.registration())]);
     if(homeRenderKey===renderKey)return;
     homeRenderKey=renderKey;
     const attendance = data.attendance.map(([label, names]) => {
@@ -2342,8 +2349,21 @@ function createRoomInspection(root, openInspection) {
       item.textContent = name;
       return item;
     }));
-    hub.querySelector('[data-home-pending-count]').textContent = `${pending.length}室`;
-    hub.querySelector('[data-home-pending]').replaceChildren(...pending.map(number => {
+    if (window.lucide) window.lucide.createIcons({ attrs: { width: 16, height: 16, 'stroke-width': 1.5 } });
+  }
+
+  let homeRoomDate;
+  async function refreshHomeRooms() {
+    const today = meetingConnection.today();
+    homeRoomDate = today;
+    const count = hub.querySelector('[data-home-pending-count]');
+    const list = hub.querySelector('[data-home-pending]');
+    count.textContent = '確認中';
+    list.replaceChildren();
+    const pending = await roomInspection.loadPendingPost(today);
+    if (homePage.hidden || today !== meetingConnection.today()) return;
+    count.textContent = pending === null ? '取得できません' : `${pending.length}室`;
+    list.replaceChildren(...(pending ?? []).map(number => {
       const item = document.createElement('li');
       const button = document.createElement('button');
       button.type = 'button';
@@ -2353,7 +2373,6 @@ function createRoomInspection(root, openInspection) {
       item.append(button);
       return item;
     }));
-    if (window.lucide) window.lucide.createIcons({ attrs: { width: 16, height: 16, 'stroke-width': 1.5 } });
   }
 
   const shiftScreen=hub.querySelector('[data-screen="shifts"]');
@@ -2623,6 +2642,7 @@ function createRoomInspection(root, openInspection) {
       hub.querySelector('[data-home-remaining]').open = false;
       renderHome();
       void refreshMeetingHome();
+      void refreshHomeRooms();
     }
     hub.querySelector('.mh-main').scrollTop = 0;
     for (const button of nav) {
@@ -2644,6 +2664,7 @@ function createRoomInspection(root, openInspection) {
   });
   renderHome();
   void refreshMeetingHome();
+  void refreshHomeRooms();
   window.addEventListener('storage', event=>{
     if(event.key!==meetingConnection.registrationKey)return;
     if(!homePage.hidden) void refreshMeetingHome();
@@ -2653,6 +2674,7 @@ function createRoomInspection(root, openInspection) {
     }
   });
   window.setInterval(()=>{
+    if(!document.hidden&&!homePage.hidden&&homeRoomDate!==meetingConnection.today()) void refreshHomeRooms();
     if(!document.hidden&&!homePage.hidden&&!hub.querySelector('dialog[open]')&&(
       homePage.querySelector('.mh-target-date').dateTime!==meetingConnection.today() ||
       (!meetingNotice.hidden&&meetingConnection.registration()))) void refreshMeetingHome();
