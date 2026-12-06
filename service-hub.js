@@ -732,8 +732,8 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   entry.attendanceDraftLoading=true;
   render();
   try {
-    const draft=await meetingConnection.request('getDraftAttendance',{date:entry.date,refresh});
-    if(state!==entry || entry.attendanceRegistered)return;
+    const draft=await meetingConnection.request('getDraftAttendance',{date:entry.date,refresh,revision});
+    if(state!==entry || (entry.attendanceRegistered&&!refresh))return;
     if(inputSnapshot()!==before){
       entry.attendanceDraftMessage='入力中の内容を保持しました。下書きを使う場合は再読込してください。';
       return;
@@ -1030,17 +1030,30 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   const selected=state.attendance[activeShift];
   const roster=rosterForShift(activeShift);
   const draft=state.attendanceDraft;
-  const draftAvailable=!state.attendanceRegistered&&state.date>meetingConnection.today();
+  const draftAvailable=state.date>meetingConnection.today();
   const pendingReviews=pendingAttendanceDraftReviews();
+  const changes=[];
+  if(draft&&state.attendanceRegistered){
+    for(const person of data.people){
+      const before=state.attendanceAtLoad.slice(0,frontIndex).findIndex(group=>group.includes(person));
+      const after=state.attendance.slice(0,frontIndex).findIndex(group=>group.includes(person));
+      if(before!==after)changes.push(person+'　'+(before<0?'追加':shifts[before])+' → '+(after<0?'対象外':shifts[after]));
+    }
+  }
+  const affected=draft&&state.attendanceRegistered?affectedAssignments(state.attendanceAtLoad,state.attendance,state.draft):[];
   const draftStatus=state.attendanceDraftLoading?'シフト表を確認中…':
     state.attendanceDraftMessage||(draft?'シフト表から読み込み済み・未確認　'+
       new Date(draft.readAt).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo'}):'');
   main.innerHTML=`<div class="aw-edit-body">
     ${state.attendanceDraftWarning?'<p role="alert" style="color:#9a3018;font-weight:700">出勤者が未確認です</p>':''}
-    ${draftAvailable?`<div role="status" style="display:flex;align-items:center;gap:12px;margin-bottom:12px">
-      <span>${esc(draftStatus)}</span>
+    ${draftAvailable?`<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px">
+      <span role="status">${esc(draftStatus||(state.attendanceRegistered?'登録済み':''))}</span>
       <button type="button" data-action="reload-attendance-draft" ${state.attendanceDraftLoading?'disabled':''}>シフト表から再読込</button>
     </div>`:''}
+    ${draft&&state.attendanceRegistered?`<section aria-label="シフト表との差分"><h4>シフト表との差分</h4>
+      ${changes.length?`<ul>${changes.map(change=>`<li>${esc(change)}</li>`).join('')}</ul>`:'<p>出勤区分の変更はありません。</p>'}
+      ${affected.length?`<p>保存後に未割当となる業務</p><ul>${affected.map(({id,role,person})=>`<li>${esc(allTasks.find(task=>task.id===id)?.name??id)}・${esc(roleName(role))}　${esc(person)}</li>`).join('')}</ul>`:''}
+    </section>`:''}
     ${pendingReviews.length?`<ul aria-label="要確認" style="background:#fff2c9;padding:8px 28px">
       ${pendingReviews.map(({person,marks,review})=>`<li><strong>${esc(person)} 要確認</strong>
         ${esc(review)}（上段 ${esc(marks[0]||'—')} ／ 中段 ${esc(marks[1]||'—')} ／ 下段 ${esc(marks[2]||'—')}）
