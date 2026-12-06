@@ -512,8 +512,9 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
  }
  function restoreStoredDays(entries){
   if(!Array.isArray(entries))return;
+  const currentDate=meetingConnection.today();
   for(const {date,draft} of entries){
-   if(date>=meetingConnection.today() && draft && !pendingDays.has(date)) draftByDate.set(date,draft);
+   if(date>=currentDate && draft && !pendingDays.has(date)) draftByDate.set(date,draft);
   }
  }
  const previewDays=snapshot=>snapshot?.privateContent?.assignmentDays;
@@ -523,7 +524,8 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
  const draftsReady=previewStorage?Promise.resolve().then(()=>restoreStoredDays(previewDays(window.openai.widgetState))):
   new Promise(resolve=>{
    const timeout=setTimeout(()=>resolve(false),1800);
-   draftStorage('readonly',store=>store.getAll()).then(entries=>{
+   const activeDates=IDBKeyRange.lowerBound(meetingConnection.today());
+   draftStorage('readonly',store=>store.getAll(activeDates)).then(entries=>{
     clearTimeout(timeout);
     resolve(entries);
    },()=>{clearTimeout(timeout);resolve(false);});
@@ -548,7 +550,9 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
    write=previewWrite.catch(()=>{}).then(()=>window.openai.setWidgetState(snapshot));
    previewWrite=write;
   }else{
-   write=deviceStorageReady?draftStorage('readwrite',store=>store.put(entry)):Promise.reject(new Error('端末保存が利用できません。'));
+   write=deviceStorageReady
+    ? draftStorage('readwrite',store=>entry.draft ? store.put(entry) : store.delete(date))
+    : Promise.reject(new Error('端末保存が利用できません。'));
   }
   void write.then(()=>{
    failedWrites.delete(date);
@@ -972,11 +976,29 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
  const tokyoDate=new Intl.DateTimeFormat('ja-JP',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'});
  function availableDates(){return [meetingConnection.today()];}
  let businessSchedule=null;
- let scheduleRequest=null;
+ const scheduleCacheMs=15000;
+ let scheduleRead;
  function loadBusinessSchedule(){
-  if(!scheduleRequest) scheduleRequest=request('schedule',{}).then(schedule=>{businessSchedule=schedule;today=schedule.today;})
-    .finally(()=>{scheduleRequest=null;});
-  return scheduleRequest;
+  const date=meetingConnection.today();
+  const identity=meetingConnection.registration()?.session;
+  if(identity&&scheduleRead?.date===date&&scheduleRead.identity===identity&&
+     (scheduleRead.loadedAt===undefined||Date.now()-scheduleRead.loadedAt<scheduleCacheMs)){
+   return scheduleRead.promise;
+  }
+  const entry={date,identity};
+  scheduleRead=entry;
+  entry.promise=request('schedule',{}).then(schedule=>{
+   if(scheduleRead===entry){
+    businessSchedule=schedule;
+    today=schedule.today;
+    if(schedule.today===date&&identity)entry.loadedAt=Date.now();
+    else scheduleRead=undefined;
+   }
+  }).catch(error=>{
+   if(scheduleRead===entry)scheduleRead=undefined;
+   throw error;
+  });
+  return entry.promise;
  }
  function renderStart(){
   if(businessSchedule?.today!==availableDates()[0]){
