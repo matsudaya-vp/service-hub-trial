@@ -1650,6 +1650,9 @@ function createRoomInspection(root, openInspection) {
   let pollError = '';
   let writeGeneration = 0;
   let lastRoomRead = 0;
+  let fullRoomVersion;
+  let lastFullRoomRead = 0;
+  const FULL_ROOM_REFRESH_MS = 5 * 60 * 1000;
   function applySnapshot(snapshot) {
     if (snapshot.rooms.length !== allRooms.length || allRooms.some(room =>
       !snapshot.rooms.some(source => source.number === room.number))) {
@@ -1662,6 +1665,8 @@ function createRoomInspection(root, openInspection) {
       Object.assign(room, incoming);
     }
     version = snapshot.version;
+    fullRoomVersion = snapshot.version;
+    lastFullRoomRead = Date.now();
     fields.pre.choices = snapshot.inspectorChoices;
     fields.post.choices = snapshot.confirmationChoices;
     date = snapshot.date;
@@ -1726,17 +1731,24 @@ function createRoomInspection(root, openInspection) {
     const generation = writeGeneration;
     polling = true;
     try {
-      const snapshot = await readRoomSnapshot();
+      const known = Date.now() - lastFullRoomRead < FULL_ROOM_REFRESH_MS
+        ? {date, version:fullRoomVersion} : undefined;
+      const snapshot = await (roomRead ?? run('loadServiceHubTrial', known));
       if (generation !== writeGeneration || !canPollInspection()) return;
-      const unchanged = snapshot.date === date &&
-        JSON.stringify(snapshot.inspectorChoices) === JSON.stringify(fields.pre.choices) &&
-        JSON.stringify(snapshot.confirmationChoices) === JSON.stringify(fields.post.choices) &&
-        snapshot.rooms.length === allRooms.length && snapshot.rooms.every(incoming => {
-          const room = allRooms.find(item => item.number === incoming.number);
-          return room && Object.keys(incoming).every(key => JSON.stringify(incoming[key]) === JSON.stringify(room[key]));
-        });
-      if (unchanged) version = snapshot.version;
-      else applySnapshot(snapshot);
+      if (!snapshot.unchanged) {
+        const sameRooms = snapshot.date === date &&
+          JSON.stringify(snapshot.inspectorChoices) === JSON.stringify(fields.pre.choices) &&
+          JSON.stringify(snapshot.confirmationChoices) === JSON.stringify(fields.post.choices) &&
+          snapshot.rooms.length === allRooms.length && snapshot.rooms.every(incoming => {
+            const room = allRooms.find(item => item.number === incoming.number);
+            return room && Object.keys(incoming).every(key => JSON.stringify(incoming[key]) === JSON.stringify(room[key]));
+          });
+        if (sameRooms) {
+          version = fullRoomVersion = snapshot.version;
+          lastFullRoomRead = Date.now();
+        }
+        else applySnapshot(snapshot);
+      }
       lastRoomRead = Date.now();
       if (pollError && syncText.textContent === pollError) syncText.textContent = '';
       pollError = '';
