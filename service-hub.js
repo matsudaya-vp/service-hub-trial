@@ -412,7 +412,11 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
 
 
 (()=>{
- const root=document.getElementById('assignee-wizard');const data=JSON.parse(document.getElementById('aw-source').textContent);const removedTasks=new Set(["task-13","task-17","task-18"]);const allTasks=data.tasks.filter(task=>!removedTasks.has(task.id));let tasks=allTasks;const empty=()=>Object.fromEntries(tasks.map(t=>[t.id,{main:'ーー',sub:'ーー'}]));
+ const root=document.getElementById('assignee-wizard');const data=JSON.parse(document.getElementById('aw-source').textContent);const removedTasks=new Set(["task-13","task-17","task-18"]);
+ const hiddenTasks=new Set(['task-14','task-15','task-23','task-24','task-25']);
+ const renamedTasks={'task-16':'快活楼片付け','common-21':'呈茶／ご案内'};
+ const allTasks=data.tasks.filter(task=>!removedTasks.has(task.id)&&!hiddenTasks.has(task.id));
+ let tasks=allTasks;const empty=()=>Object.fromEntries(tasks.map(t=>[t.id,{main:'ーー',sub:'ーー'}]));
  const groups=['ミーティング前の業務','共通業務','リネン','ベッドメイク','客室点検','清掃業務'];
  const makeUnits=()=>groups.flatMap(group=>{
   const items=tasks.filter(task=>task.group===group);
@@ -697,7 +701,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
       data.front=result.front;
     }
     tasks.forEach(task=>{
-      const label=result.labels[task.id]||task.name;
+      const label=renamedTasks[task.id]||result.labels[task.id]||task.name;
       task.name=task.id.startsWith('floor-')?label+' '+task.group:label;
     });
     units=makeUnits();
@@ -869,7 +873,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
     const focusKey=focused?.dataset.completion;
     const focusAction=focused?.dataset.action;
     tasks.forEach(task=>{
-      const label=result.labels[task.id];
+      const label=renamedTasks[task.id]||result.labels[task.id]||task.name;
       task.name=task.id.startsWith('floor-')?label+' '+task.group:label;
     });
     units=makeUnits();
@@ -1393,7 +1397,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
    const allowed=businessSchedule?.tasks[homeDate];
    const tracked=allTasks.filter(({id})=>Object.hasOwn(completion,id)&&(!allowed||allowed.includes(id)));
    const remaining=tracked.filter(({id})=>!completion[id]).map(({id,group,name})=>{
-    const label=labels[id];
+    const label=renamedTasks[id]||labels[id];
     return !label?name:id.startsWith('floor-')?label+' '+group:label;
    });
    return {
