@@ -853,8 +853,12 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
     scheduleProgressRead();
   }
  }
+ let progressScreenActive=false;
+ function isProgressVisible(){
+  return progressScreenActive&&!document.hidden;
+ }
  function canRefreshProgress(){
-  return session&&state.view==='view'&&!busy&&!refreshingList&&!completionWrites&&!overviewUI?.isEditing()&&!document.hidden;
+  return isProgressVisible()&&session&&state.view==='view'&&!busy&&!refreshingList&&!completionWrites&&!overviewUI?.isEditing();
  }
  function scheduleProgressRead(){
   clearTimeout(progressTimer);
@@ -870,7 +874,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   refreshingList=true;
   try {
     const result=await request('load',{date:current.date,scope:'progress'});
-    if(current!==state||state.view!=='view'||busy||completionWrites||overviewUI?.isEditing()||version!==completionVersion)return;
+    if(!isProgressVisible()||current!==state||state.view!=='view'||busy||completionWrites||overviewUI?.isEditing()||version!==completionVersion)return;
     const completion=Object.fromEntries(Object.entries(result.completion??{}).filter(([id])=>tasks.some(task=>task.id===id)));
     if(JSON.stringify([result.labels,result.assignments,completion,result.attendance,result.notes,result.handover])===
        JSON.stringify([current.labels,current.draft,current.completion,current.attendance,current.notes,current.handover]))return;
@@ -897,7 +901,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
       :focusAction?headerActions.querySelector(`[data-action="${focusAction}"]`):null;
     replacement?.focus({preventScroll:true});
   }catch(error){
-    if(current===state&&state.view==='view'&&version===completionVersion){
+    if(isProgressVisible()&&current===state&&state.view==='view'&&version===completionVersion){
       const note=main.querySelector('#aw-completion-status');
       if(note)note.textContent=error.message||'最新の一覧を取得できませんでした。';
     }
@@ -1336,6 +1340,10 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   }));
  }
  let currentEntry='';
+ document.addEventListener('visibilitychange',()=>{
+  if(document.hidden)nextProgressAt=0;
+  scheduleProgressRead();
+ });
  const entryView=new Map();
  function rememberView(){
   if(currentEntry)entryView.set(currentEntry,{state,target,activeShift,revision,savedInput,tasks,units});
@@ -1343,6 +1351,12 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
  root.demoWorkflow={
   draftsReady,
   isBusy:()=>busy,
+  setProgressScreenActive(active){
+   if(progressScreenActive===active)return;
+   progressScreenActive=active;
+   if(!active)nextProgressAt=0;
+   scheduleProgressRead();
+  },
   open(intent,shortcut,requestedDate,requestedIntent){
    if(busy)return;
    today=meetingConnection.today();
@@ -2503,6 +2517,7 @@ function createRoomInspection(root, openInspection) {
     if (name === 'shifts') void openShiftMenu();
     if (opensRooms) roomInspection.showPage(name === 'map' ? 'map' : 'inspection');
     if (opensService) serviceWorkflow.open(name === 'progress' ? 'view' : name, shortcut, requestedDate, requestedIntent);
+    serviceWorkflow.setProgressScreenActive(name === 'progress');
     if (name === 'home') {
       hub.querySelector('[data-home-remaining]').open = false;
       renderHome();
