@@ -1126,6 +1126,23 @@
 #assignee-wizard #aw-demo-names [data-review-close]{margin-top:8px}
 @media(max-width:950px){#assignee-wizard .ap-layout{display:block}}
 @media(max-width:600px){#assignee-wizard .aw-attendance{grid-template-columns:1fr}#assignee-wizard :is(.ap-layout,.ap-overview,.ap-pair){display:block}}
+
+#assignee-wizard[data-mode=overview] .ap-app {min-height:0;}
+#assignee-wizard[data-mode=overview] .ap-summary {display:flex;align-items:center;gap:8px;margin-inline-end:auto;min-height:36px;}
+#assignee-wizard[data-mode=overview] .ap-summary strong {color:var(--ap-header-accent);font-size:17px;font-variant-numeric:tabular-nums;white-space:nowrap;}
+#assignee-wizard[data-mode=overview] .ap-save-status {background:var(--page);padding:0 16px 8px;font-size:14px;}
+#assignee-wizard[data-mode=overview] .ap-save-status:empty {display:none;}
+#assignee-wizard[data-mode=overview] :is(.ap-layout,.ap-overview,.ap-pair) {display:grid;align-items:start;gap:12px;}
+#assignee-wizard[data-mode=overview] .ap-layout {margin-top:12px;}
+#assignee-wizard[data-mode=overview] .ap-layout :is(.ap-daily,.ap-floor-panel):empty {display:none;}
+#assignee-wizard[data-mode=overview] .ap-floor col:first-child {width:58px;}
+#assignee-wizard[data-mode=overview] :is(.ap-handoff,.ap-layout) tbody {font-size:16px;}
+@media(min-width:1100px) and (not (pointer:coarse)) {
+  #assignee-wizard[data-mode=overview] .ap-layout {grid-template-areas:"daily floor" "other floor";grid-template-rows:auto 1fr;}
+  #assignee-wizard[data-mode=overview] .ap-daily {grid-area:daily;}
+  #assignee-wizard[data-mode=overview] .ap-floor-panel {grid-area:floor;}
+  #assignee-wizard[data-mode=overview] .ap-pair {grid-area:other;}
+}
 /* A stable landscape frame for the tablet preview. */
 #matsudaya-service-hub { height: clamp(555px, 100dvh, 680px); grid-template-rows: minmax(0, 1fr); }
 #matsudaya-service-hub .mh-rail { min-height: 0; overflow-y: auto; }
@@ -1310,7 +1327,7 @@
   </main>
 </div>
 
-<script src="./service-hub.js?v=assignment-guide-1"></script>
+<script src="./service-hub.js?v=progress-layout-1"></script>
 
 </body>
 </html>

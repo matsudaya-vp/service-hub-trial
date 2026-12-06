@@ -217,9 +217,9 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   const hiddenTaskId = "task-13";
   const primaryTasks = snapshot.tasks.filter(task => task.id.startsWith("task-") && task.id !== hiddenTaskId);
   host.innerHTML = '<div class="ap-app"><div class="ap-header"><header class="mh-date-band"></header>' +
-    '<div class="ap-nav"><span class="ap-date-context" hidden></span><div class="ap-days" role="group" aria-label="表示する日付"></div>' +
-    '<div class="ap-action-slot"><button type="button" data-overview-action="edit">担当を修正</button><span class="ap-read-only" hidden>閲覧専用</span></div></div></div>' +
-    '<div class="ap-body aw-edit-body"></div><div class="ap-status"><span id="aw-completion-count"></span><span id="aw-completion-status" role="status"></span></div>' +
+    '<div class="ap-nav"><div class="ap-summary"><span class="ap-date-context" hidden></span><strong id="aw-completion-count"></strong></div><div class="ap-days" role="group" aria-label="表示する日付"></div>' +
+    '<div class="ap-action-slot"><button type="button" data-overview-action="edit">担当を修正</button><span class="ap-read-only" hidden>閲覧専用</span></div></div>' +
+    '<div id="aw-completion-status" class="ap-save-status" role="status"></div></div><div class="ap-body aw-edit-body"></div>' +
     '<dialog class="ap-dialog" aria-labelledby="overview-text-title"><h3 id="overview-text-title"></h3>' +
     '<p data-overview-full></p><form method="dialog" data-overview-read><div class="ap-dialog-actions"><button>閉じる</button></div></form>' +
     '<form data-overview-form hidden><label for="overview-text-input">本文</label><textarea id="overview-text-input" rows="6"></textarea>' +
@@ -282,8 +282,8 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
         return '<td data-completion-item="' + id + '"' + done(id) + '><div class="ap-floor-person"><span class="ap-names">' +
           personNames(snapshot.assignments[id]) + '</span>' + check(id,name) + '</div></td>';
       }).join("") + '</tr>').join("");
-    return '<section><table class="ap-floor" aria-label="担当"><colgroup><col>' + '<col>'.repeat(headers.length) + '</colgroup>' +
-      '<thead><tr><th scope="col" class="ap-table-title" aria-label="階">担当</th>' +
+    return '<section><table class="ap-floor" aria-label="フロア別担当"><colgroup><col>' + '<col>'.repeat(headers.length) + '</colgroup>' +
+      '<thead><tr><th scope="col" class="ap-table-title" aria-label="階">階</th>' +
       headers.map(([,label])=>'<th scope="col">'+label+'</th>').join("") + '</tr></thead><tbody>' + rows + '</tbody></table></section>';
   }
 
@@ -342,8 +342,8 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
     body.innerHTML = historyBar + '<div class="ap-overview"><section class="ap-handoff"><h3 class="ap-section-title">申し送り</h3><table>' +
       '<tbody>' + notes + '</tbody></table></section>' +
       '<section><h3 class="ap-section-title">出勤者</h3><dl class="ap-shifts">' + shifts + '</dl></section></div>' +
-      '<div class="ap-layout">' + taskTable() + '<div class="ap-side">' + floorTable() +
-      '<div class="ap-pair">' + smallTable("清掃業務","clean-",true) + smallTable("共通業務","common-",false) + '</div></div></div>';
+      '<div class="ap-layout"><div class="ap-daily">' + taskTable() + '</div><div class="ap-floor-panel">' + floorTable() +
+      '</div><div class="ap-pair">' + smallTable("清掃業務","clean-",true) + smallTable("共通業務","common-",false) + '</div></div>';
     const values = snapshot.tasks.flatMap(({id}) => Object.hasOwn(snapshot.completion,id) ? [snapshot.completion[id]] : []);
     status.textContent = "完了 " + values.filter(Boolean).length + " / " + values.length + "件";
     if (window.lucide) window.lucide.createIcons({ attrs: { width: 16, height: 16, 'stroke-width': 1.5 } });
