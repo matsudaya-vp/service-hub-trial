@@ -479,7 +479,9 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   if(identity&&reuse&&cached?.identity===identity&&Date.now()-cached.at<15000)return Promise.resolve(structuredClone(cached.data));
   const running=progressRequests.get(date);
   if(identity&&running?.identity===identity)return running.promise.then(data=>structuredClone(data));
-  const promise=meetingConnection.request('load',{date,scope:'progress'}).then(data=>{
+  const previous=cached&&cached.identity===identity?cached.data:null;
+  const promise=meetingConnection.request('load',{date,scope:'progress',knownProgressRevision:previous?.progressRevision}).then(result=>{
+   const data=result.unchanged&&previous?.progressRevision===result.progressRevision?previous:result;
    if(identity&&progressRequests.get(date)?.promise===promise){
     if(progressCache.size>=8)progressCache.delete(progressCache.keys().next().value);
     progressCache.set(date,{identity,at:Date.now(),data});
