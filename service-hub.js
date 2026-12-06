@@ -1048,10 +1048,12 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   const draftStatus=state.attendanceDraftLoading?'シフト表を確認中…':
     state.attendanceDraftMessage||(draft?'シフト表から読み込み済み・未確認　'+
       new Date(draft.readAt).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo'}):'');
-  main.innerHTML=`${draftAvailable?`<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;padding:10px 18px">
-      <span role="status">${esc(draftStatus||(state.attendanceRegistered?'登録済み':''))}</span>
-      <button type="button" data-action="reload-attendance-draft" ${state.attendanceDraftLoading?'disabled':''}>シフト表から再読込</button>
-    </div>`:''}
+  if(draftAvailable){
+    headerTitle.innerHTML=`<span role="status">${esc(draftStatus||(state.attendanceRegistered?'登録済み':''))}</span>`;
+    headerTitle.style.marginInlineEnd='auto';
+    headerActions.insertAdjacentHTML('afterbegin',`<button type="button" data-action="reload-attendance-draft" ${state.attendanceDraftLoading?'disabled':''}>シフト表から再読込</button>`);
+  }
+  main.innerHTML=`
     <div class="aw-edit-body" style="flex-direction:column">
     ${state.attendanceDraftWarning?'<p role="alert" style="color:#9a3018;font-weight:700">出勤者が未確認です</p>':''}
     ${draft&&state.attendanceRegistered?`<section aria-label="シフト表との差分"><h4>シフト表との差分</h4>
@@ -1086,6 +1088,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   root.toggleAttribute('data-date-picker',!board&&state.view==='start'&&(currentEntry==='attendance'||currentEntry==='assign'));
   root.dataset.layout=!board&&state.date?'tablet':'';
   headerTitle.textContent='';
+  headerTitle.style.marginInlineEnd='';
   headerActions.textContent='';
   status.hidden=!board;
   updateStorageNotice();
