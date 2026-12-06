@@ -1044,12 +1044,12 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   const draftStatus=state.attendanceDraftLoading?'シフト表を確認中…':
     state.attendanceDraftMessage||(draft?'シフト表から読み込み済み・未確認　'+
       new Date(draft.readAt).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo'}):'');
-  main.innerHTML=`<div class="aw-edit-body">
-    ${state.attendanceDraftWarning?'<p role="alert" style="color:#9a3018;font-weight:700">出勤者が未確認です</p>':''}
-    ${draftAvailable?`<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px">
+  main.innerHTML=`${draftAvailable?`<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;padding:10px 18px">
       <span role="status">${esc(draftStatus||(state.attendanceRegistered?'登録済み':''))}</span>
       <button type="button" data-action="reload-attendance-draft" ${state.attendanceDraftLoading?'disabled':''}>シフト表から再読込</button>
     </div>`:''}
+    <div class="aw-edit-body" style="flex-direction:column">
+    ${state.attendanceDraftWarning?'<p role="alert" style="color:#9a3018;font-weight:700">出勤者が未確認です</p>':''}
     ${draft&&state.attendanceRegistered?`<section aria-label="シフト表との差分"><h4>シフト表との差分</h4>
       ${changes.length?`<ul>${changes.map(change=>`<li>${esc(change)}</li>`).join('')}</ul>`:'<p>出勤区分の変更はありません。</p>'}
       ${affected.length?`<p>保存後に未割当となる業務</p><ul>${affected.map(({id,role,person})=>`<li>${esc(allTasks.find(task=>task.id===id)?.name??id)}・${esc(roleName(role))}　${esc(person)}</li>`).join('')}</ul>`:''}
