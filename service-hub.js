@@ -168,10 +168,14 @@ function renderHubForecast(root) {
     const date = hubWeatherDay.format(new Date(now.getTime()+Number(item.dataset.weatherDay)*86400000));
     const text = hubForecast?.get(date);
     const primary = text?.match(/晴れ|晴|くもり|曇り|曇|雨|雪/)?.[0];
-    const icon = ({晴れ:'☀️',晴:'☀️',くもり:'☁️',曇り:'☁️',曇:'☁️',雨:'☔',雪:'❄️'})[primary];
+    const icon = ({晴れ:'☀️',晴:'☀️',雨:'☔',雪:'❄️'})[primary];
     const label = text || (hubForecast || hubForecastError ? '取得できません' : '取得中');
     const link = item.closest('a');
-    item.textContent = icon || (text ? 'ℹ️' : hubForecast || hubForecastError ? '—' : '…');
+    if (primary === 'くもり' || primary === '曇り' || primary === '曇') {
+      item.innerHTML = '<svg class="mh-weather-cloud" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19a5 5 0 0 1-1-9.9 6.5 6.5 0 0 1 12.3 2A4 4 0 0 1 18 19Z"/></svg>';
+    } else {
+      item.textContent = icon || (text ? 'ℹ️' : hubForecast || hubForecastError ? '—' : '…');
+    }
     link.title = label;
     link.setAttribute('aria-label', link.querySelector('b').textContent + 'の天気 ' + label + '。気象庁の予報を開く');
   }
