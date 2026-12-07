@@ -162,19 +162,26 @@ function setHubDate(element, date) {
 const hubWeatherDay = new Intl.DateTimeFormat('sv-SE', {timeZone:'Asia/Tokyo', year:'numeric', month:'2-digit', day:'2-digit'});
 let hubForecast = null;
 let hubForecastError = false;
+const hubWeatherIcons = {
+  晴れ: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M4.9 19.1l1.4-1.4m11.4-11.4 1.4-1.4"/>',
+  くもり: '<path fill="currentColor" d="M18 10h-1.26A7 7 0 1 0 10 19h8a4.5 4.5 0 1 0 0-9Z"/>',
+  雨: '<path d="M22 12a10 10 0 0 0-20 0ZM12 12v7a3 3 0 0 0 6 0"/>',
+  雪: '<path d="M12 2v20M3.3 7l17.4 10M3.3 17l17.4-10M9 5l3 3 3-3M9 19l3-3 3 3M5 10l4-1-1-4m11 9-4 1 1 4M5 14l4 1-1 4m11-9-4-1 1-4"/>'
+};
 function renderHubForecast(root) {
   const now = new Date();
   for (const item of root.querySelectorAll('[data-weather-day]')) {
     const date = hubWeatherDay.format(new Date(now.getTime()+Number(item.dataset.weatherDay)*86400000));
     const text = hubForecast?.get(date);
     const primary = text?.match(/晴れ|晴|くもり|曇り|曇|雨|雪/)?.[0];
-    const icon = ({晴れ:'☀️',晴:'☀️',雨:'☔',雪:'❄️'})[primary];
+    const kind = ({晴:'晴れ',曇り:'くもり',曇:'くもり'})[primary] ?? primary;
+    const icon = hubWeatherIcons[kind];
     const label = text || (hubForecast || hubForecastError ? '取得できません' : '取得中');
     const link = item.closest('a');
-    if (primary === 'くもり' || primary === '曇り' || primary === '曇') {
-      item.innerHTML = '<svg class="mh-weather-cloud" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19a5 5 0 0 1-1-9.9 6.5 6.5 0 0 1 12.3 2A4 4 0 0 1 18 19Z"/></svg>';
+    if (icon) {
+      item.innerHTML = '<svg class="mh-weather-pictogram" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' + icon + '</svg>';
     } else {
-      item.textContent = icon || (text ? 'ℹ️' : hubForecast || hubForecastError ? '—' : '…');
+      item.textContent = text ? 'ℹ️' : hubForecast || hubForecastError ? '—' : '…';
     }
     link.title = label;
     link.setAttribute('aria-label', link.querySelector('b').textContent + 'の天気 ' + label + '。気象庁の予報を開く');
