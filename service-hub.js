@@ -217,9 +217,9 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   const hiddenTaskId = "task-13";
   const primaryTasks = snapshot.tasks.filter(task => task.id.startsWith("task-") && task.id !== hiddenTaskId);
   host.innerHTML = '<div class="ap-app"><div class="ap-header"><header class="mh-date-band"></header>' +
-    '<div class="ap-nav"><div class="ap-summary"><span class="ap-date-context" hidden></span><strong id="aw-completion-count"></strong></div><div class="ap-days" role="group" aria-label="表示する日付"></div>' +
+    '<div class="ap-nav"><div class="ap-summary"><span class="ap-date-context" hidden></span><strong id="aw-completion-count"></strong><span class="ap-save-slot"><span id="aw-completion-status" class="ap-save-status" role="status"></span></span></div><div class="ap-days" role="group" aria-label="表示する日付"></div>' +
     '<div class="ap-action-slot"><button type="button" data-overview-action="edit">担当を修正</button><span class="ap-read-only" hidden>閲覧専用</span></div></div>' +
-    '<div id="aw-completion-status" class="ap-save-status" role="status"></div></div><div class="ap-body aw-edit-body"></div>' +
+    '</div><div class="ap-body aw-edit-body"></div>' +
     '<dialog class="ap-dialog" aria-labelledby="overview-text-title"><h3 id="overview-text-title"></h3>' +
     '<p data-overview-full></p><form method="dialog" data-overview-read><div class="ap-dialog-actions"><button>閉じる</button></div></form>' +
     '<form data-overview-form hidden><label for="overview-text-input">本文</label><textarea id="overview-text-input" rows="6"></textarea>' +
@@ -332,20 +332,19 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
         (showingFirst ? '前営業日へ戻る ' + shortDate(schedule.previous) : '休館初日の記録を見る ' + shortDate(history.first)) + '</button></div>';
     }
     const notes = snapshot.handover.filter(note => note.text.trim())
-      .map(note => '<tr><td>' + textCell(note.id) + '</td></tr>').join('') ||
-      '<tr><td><div class="ap-text-field"><span class="ap-note">申し送り事項なし</span></div></td></tr>';
+      .map(note => '<tr><td>' + textCell(note.id) + '</td></tr>').join('');
     const shifts = ["早番","遅出","中抜","9時出","午前休","午後休"].map((label,index) => {
       const names = snapshot.attendance[index] ?? [];
       return '<div><dt>' + label + '</dt><dd>' + (names.length ?
         names.map(name => '<span>' + escapeHtml(name) + '</span>').join(" ") : '<span class="ap-note">ーー</span>') + '</dd></div>';
     }).join("");
-    body.innerHTML = historyBar + '<div class="ap-overview"><section class="ap-handoff"><h3 class="ap-section-title">申し送り</h3><table>' +
-      '<tbody>' + notes + '</tbody></table></section>' +
+    body.innerHTML = historyBar + '<div class="ap-overview"><section class="ap-handoff"><h3 class="ap-section-title">申し送り' +
+      (notes ? '</h3><table><tbody>' + notes + '</tbody></table>' : '<span class="ap-handoff-empty">申し送り事項なし</span></h3>') + '</section>' +
       '<section><h3 class="ap-section-title">出勤者</h3><dl class="ap-shifts">' + shifts + '</dl></section></div>' +
       '<div class="ap-layout"><div class="ap-daily">' + taskTable() + '</div><div class="ap-floor-panel">' + floorTable() +
       '</div><div class="ap-pair">' + smallTable("清掃業務","clean-",true) + smallTable("共通業務","common-",false) + '</div></div>';
     const values = snapshot.tasks.flatMap(({id}) => Object.hasOwn(snapshot.completion,id) ? [snapshot.completion[id]] : []);
-    status.textContent = "完了 " + values.filter(Boolean).length + " / " + values.length + "件";
+    status.textContent = "完了チェック " + values.filter(Boolean).length + " / " + values.length + "件";
     if (window.lucide) window.lucide.createIcons({ attrs: { width: 16, height: 16, 'stroke-width': 1.5 } });
   }
 
@@ -823,7 +822,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
  }
  function completionCount(){
   const values=Object.values(state.completion);
-  return `完了 ${values.filter(Boolean).length} / ${values.length}件`;
+  return `完了チェック ${values.filter(Boolean).length} / ${values.length}件`;
  }
  async function changeCompletion(box){
   const current=state;

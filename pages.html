@@ -1130,8 +1130,9 @@
 #assignee-wizard[data-mode=overview] .ap-app {min-height:0;}
 #assignee-wizard[data-mode=overview] .ap-summary {display:flex;align-items:center;gap:8px;margin-inline-end:auto;min-height:36px;}
 #assignee-wizard[data-mode=overview] .ap-summary strong {color:var(--ap-header-accent);font-size:17px;font-variant-numeric:tabular-nums;white-space:nowrap;}
-#assignee-wizard[data-mode=overview] .ap-save-status {background:var(--page);padding:0 16px 8px;font-size:14px;}
-#assignee-wizard[data-mode=overview] .ap-save-status:empty {display:none;}
+#assignee-wizard[data-mode=overview] .ap-save-slot {position:relative;inline-size:5.25em;align-self:stretch;}
+#assignee-wizard[data-mode=overview] .ap-save-status {position:absolute;inset-block-start:8px;inset-inline-start:0;inline-size:max-content;max-inline-size:min(28ch,45vw);background:var(--page);font-size:13px;padding:2px 4px;overflow-wrap:anywhere;}
+#assignee-wizard[data-mode=overview] .ap-handoff-empty {margin-inline-start:12px;font-size:14px;font-weight:400;color:var(--ap-quiet);}
 #assignee-wizard[data-mode=overview] :is(.ap-layout,.ap-overview,.ap-pair) {display:grid;align-items:start;gap:12px;}
 #assignee-wizard[data-mode=overview] .ap-layout {margin-top:12px;}
 #assignee-wizard[data-mode=overview] .ap-layout :is(.ap-daily,.ap-floor-panel):empty {display:none;}
@@ -1327,7 +1328,7 @@
   </main>
 </div>
 
-<script src="./service-hub.js?v=progress-layout-1"></script>
+<script src="./service-hub.js?v=progress-layout-2"></script>
 
 </body>
 </html>
