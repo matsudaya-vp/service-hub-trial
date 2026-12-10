@@ -1154,10 +1154,51 @@
 @media(max-width:740px) {
   #matsudaya-service-hub { grid-template-rows: auto minmax(0, 1fr); }
 }
+#matsudaya-service-hub .mh-phone-bar,
+#matsudaya-status-design .msd-phone-back { display:none; }
+#matsudaya-service-hub[data-phone] {
+  height:100dvh; grid-template-rows:auto minmax(0,1fr); border:0; border-radius:0;
+}
+#matsudaya-service-hub[data-phone] .mh-phone-bar {
+  display:flex; align-items:center; justify-content:space-between; gap:8px;
+  min-height:56px; padding:6px 12px; background:#1d382d; color:#fff; font-size:17px;
+}
+#matsudaya-service-hub[data-phone][data-staff-mode="front"] .mh-phone-bar { background:#162d49; }
+#matsudaya-service-hub[data-phone] .mh-phone-bar button {
+  min-height:44px; padding:0 10px; border:1px solid #8da39a; border-radius:7px;
+  background:#ffffff12; color:#fff; font-size:14px;
+}
+#matsudaya-service-hub[data-phone] .mh-rail { display:none; }
+#matsudaya-service-hub[data-phone][data-phone-menu] .mh-rail { display:flex; }
+#matsudaya-service-hub[data-phone][data-phone-menu] .mh-main { display:none; }
+#matsudaya-service-hub[data-phone] .mh-nav { grid-template-columns:1fr; }
+#matsudaya-service-hub[data-phone] .mh-nav button { justify-content:flex-start; gap:9px; padding:6px 10px; min-height:44px; font-size:15px; }
+#matsudaya-service-hub[data-phone] .mh-nav svg { display:block; }
+#matsudaya-service-hub[data-phone] .mh-nav button[aria-current="page"] { border-color:#78998b; }
+#matsudaya-service-hub[data-phone] .mh-date-band .mh-page-name {
+  position:absolute; inline-size:1px; block-size:1px; overflow:hidden; clip-path:inset(50%);
+}
+#matsudaya-service-hub[data-phone] .mh-date-heading { grid-template-columns:minmax(0,1fr); }
+#matsudaya-service-hub[data-phone] .mh-date-band { --mh-date-gutter:12px; --mh-header-end:12px; }
+#matsudaya-service-hub[data-phone] .mh-home-body { align-content:start; }
+#matsudaya-service-hub[data-phone] #matsudaya-status-design .msd-detail,
+#matsudaya-service-hub[data-phone] #matsudaya-status-design [data-phone-detail] .msd-list { display:none; }
+#matsudaya-service-hub[data-phone] #matsudaya-status-design [data-phone-detail] .msd-detail { display:block; }
+#matsudaya-service-hub[data-phone] #matsudaya-status-design [data-phone-detail] .msd-phone-back:not([hidden]) {
+  display:block; margin:6px 12px 2px; min-height:44px; padding:5px 10px;
+  background:var(--paper); color:var(--ink); border:1px solid var(--line); border-radius:7px;
+}
+#matsudaya-service-hub[data-phone] [data-screen="shifts"]:not([hidden]) {
+  display:flex; flex-direction:column; height:100%; min-height:0;
+}
+#matsudaya-service-hub[data-phone] #hub-shift-table { flex:1; min-height:0; max-height:none; }
+#matsudaya-service-hub[data-phone] .mh-shift-tools { flex-wrap:wrap; }
+#matsudaya-service-hub[data-phone] #hub-shift-tabs { flex-basis:100%; }
 </style>
 
 <div id="matsudaya-service-hub">
-  <aside class="mh-rail">
+  <div class="mh-phone-bar"><strong data-phone-title>ホーム</strong><button type="button" data-phone-toggle aria-expanded="false" aria-controls="mh-rail">☰ メニュー</button></div>
+  <aside class="mh-rail" id="mh-rail">
     <div class="mh-brand">
       <div class="mh-brand-name" lang="en">Matsudaya Hotel</div>
     </div>
@@ -1329,7 +1370,7 @@
   </main>
 </div>
 
-<script src="./service-hub.js?v=room-guidance-label"></script>
+<script src="./service-hub.js?v=phone-layout-1"></script>
 
 </body>
 </html>

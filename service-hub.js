@@ -1579,6 +1579,7 @@ function createRoomInspection(root, openInspection) {
   root.innerHTML = `
         <section data-page-panel="inspection" aria-label="客室点検">
         <header class="mh-date-band" data-mh-page="客室点検"></header>
+        <button type="button" class="msd-phone-back" hidden>‹ 客室一覧へ</button>
         <p data-room-sync role="status" style="margin:5px 14px"></p><div class="msd-panes" hidden>
           <div class="msd-list" aria-label="客室一覧">
             <div class="msd-list-top">
@@ -1734,6 +1735,28 @@ function createRoomInspection(root, openInspection) {
 
   const inspectionPanel = root.querySelector('[data-page-panel="inspection"]');
   const roomScreen = root.closest('[data-screen]');
+  const appFrame = root.closest('#matsudaya-service-hub');
+  const contentPane = root.closest('.mh-main');
+  const roomBack = root.querySelector('.msd-phone-back');
+  let roomListScroll = 0;
+  function closePhoneRoomDetail(restorePosition = false) {
+    inspectionPanel.removeAttribute('data-phone-detail');
+    roomBack.hidden = true;
+    if (restorePosition) {
+      contentPane.scrollTop = roomListScroll;
+      list.querySelector(`[data-room="${selected.number}"]`)?.focus({preventScroll:true});
+    }
+  }
+  function openPhoneRoomDetail() {
+    if (!appFrame.hasAttribute('data-phone')) return;
+    roomListScroll = contentPane.scrollTop;
+    inspectionPanel.setAttribute('data-phone-detail','');
+    roomBack.hidden = false;
+    contentPane.scrollTop = 0;
+    roomBack.focus({preventScroll:true});
+  }
+  roomBack.addEventListener('click', () => closePhoneRoomDetail(true));
+  appFrame.addEventListener('phone-layout-change', () => closePhoneRoomDetail());
   function canPollInspection() {
     return ready && !document.hidden && !roomScreen.hidden && !inspectionPanel.hidden &&
       !busy && !pendingLoad && !pendingChecks.size && !inspectionWrites && !root.querySelector('dialog[open]');
@@ -1973,6 +1996,7 @@ function createRoomInspection(root, openInspection) {
   root.querySelector('[data-refresh-map]').addEventListener('click', refreshMap);
 
   function showPage(page) {
+    closePhoneRoomDetail();
     pagePanels.forEach(panel => { panel.hidden = panel.dataset.pagePanel !== page; });
     if (page === 'map') renderMap();
     if (!ready || Date.now() - lastRoomRead >= 15000) void refreshMap();
@@ -2012,7 +2036,8 @@ function createRoomInspection(root, openInspection) {
   function openRoom(room) {
     showFloor(room[0], room);
     openInspection();
-    list.querySelector(`[data-room="${room}"]`)?.focus();
+    if (appFrame.hasAttribute('data-phone')) openPhoneRoomDetail();
+    else list.querySelector(`[data-room="${room}"]`)?.focus();
   }
 
   map.addEventListener('click', event => {
@@ -2028,6 +2053,7 @@ function createRoomInspection(root, openInspection) {
     const button = event.target.closest('[data-room]');
     if (!button) return;
     selectRoom(allRooms.find(room => room.number === button.dataset.room));
+    openPhoneRoomDetail();
   });
   details.addEventListener('change', async event => {
     if (event.target.matches('[data-check]')) {
@@ -2116,6 +2142,33 @@ function createRoomInspection(root, openInspection) {
   const screens = [...hub.querySelectorAll('[data-screen]')];
   const nav = [...hub.querySelectorAll('.mh-nav [data-go]')];
   const roomInspection = createRoomInspection(hub.querySelector('#matsudaya-status-design'), () => openScreen('rooms'));
+  const phoneViewport = matchMedia('(max-width: 500px) and (orientation: portrait) and (pointer: coarse)');
+  const phoneDevice = /iPhone|iPod|Android.*Mobile/i.test(navigator.userAgent) &&
+    !/iPad|Tablet/i.test(navigator.userAgent);
+  const phoneMenuButton = hub.querySelector('[data-phone-toggle]');
+  const phoneTitle = hub.querySelector('[data-phone-title]');
+  const mainPane = hub.querySelector('.mh-main');
+  let beforePhoneMenuScroll = 0;
+  function setPhoneMenu(open) {
+    hub.toggleAttribute('data-phone-menu', open);
+    phoneMenuButton.setAttribute('aria-expanded', String(open));
+    phoneMenuButton.textContent = open ? '× 閉じる' : '☰ メニュー';
+  }
+  function syncPhoneLayout() {
+    const phoneLayout = phoneDevice && phoneViewport.matches;
+    if (hub.hasAttribute('data-phone') === phoneLayout) return;
+    hub.toggleAttribute('data-phone', phoneLayout);
+    setPhoneMenu(false);
+    hub.dispatchEvent(new Event('phone-layout-change'));
+  }
+  phoneMenuButton.addEventListener('click', () => {
+    const opening = !hub.hasAttribute('data-phone-menu');
+    if (opening) beforePhoneMenuScroll = mainPane.scrollTop;
+    setPhoneMenu(opening);
+    if (!opening) mainPane.scrollTop = beforePhoneMenuScroll;
+  });
+  phoneViewport.addEventListener('change', syncPhoneLayout);
+  syncPhoneLayout();
   const importPanel = hub.querySelector('#hub-set-import');
   const importButton = importPanel.querySelector('button');
   importButton.addEventListener('click', async () => {
@@ -2643,6 +2696,13 @@ function createRoomInspection(root, openInspection) {
     }
     const opensService = name === 'attendance' || name === 'assign' || name === 'progress';
     const opensRooms = name === 'rooms' || name === 'map';
+    const navButton = nav.find(button => button.dataset.go === name);
+    if (navButton) phoneTitle.textContent = navButton.textContent.trim();
+    const fromPhoneMenu = hub.hasAttribute('data-phone-menu');
+    if (fromPhoneMenu) {
+      setPhoneMenu(false);
+      phoneMenuButton.focus({preventScroll:true});
+    }
     for (const screen of screens) screen.hidden = screen.dataset.screen !== (opensService ? 'service' : opensRooms ? 'rooms' : name);
     if (name === 'shifts') void openShiftMenu();
     if (opensRooms) roomInspection.showPage(name === 'map' ? 'map' : 'inspection');
@@ -2669,7 +2729,7 @@ function createRoomInspection(root, openInspection) {
     if (route) {
       const page = route.dataset.go;
       const opened = openScreen(page, route.dataset.homeAction);
-      if (opened !== false && !nav.includes(route) && !hub.querySelector('dialog[open]')) nav.find((button) => button.dataset.go === page).focus();
+      if (opened !== false && !hub.hasAttribute('data-phone') && !nav.includes(route) && !hub.querySelector('dialog[open]')) nav.find((button) => button.dataset.go === page).focus();
     }
   });
   renderHome();
