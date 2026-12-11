@@ -1194,6 +1194,19 @@
 #matsudaya-service-hub[data-phone] #hub-shift-table { flex:1; min-height:0; max-height:none; }
 #matsudaya-service-hub[data-phone] .mh-shift-tools { flex-wrap:wrap; }
 #matsudaya-service-hub[data-phone] #hub-shift-tabs { flex-basis:100%; }
+#matsudaya-service-hub[data-phone] #assignee-wizard .mh-wizard-context {
+  gap:4px 8px; padding:8px 10px;
+}
+#matsudaya-service-hub[data-phone] #assignee-wizard .aw-header-meta {
+  flex:0 0 100%; min-width:0; display:flex; flex-direction:column; align-items:stretch; gap:4px;
+}
+#matsudaya-service-hub[data-phone] #assignee-wizard #aw-status { order:-1; }
+#matsudaya-service-hub[data-phone] #assignee-wizard #aw-header-actions:not(:empty) {
+  flex-direction:row; flex-wrap:wrap; align-items:stretch; gap:5px;
+}
+#matsudaya-service-hub[data-phone] #assignee-wizard #aw-header-actions button {
+  min-height:44px; padding:4px 5px; font-size:13px; white-space:nowrap;
+}
 </style>
 
 <div id="matsudaya-service-hub">
