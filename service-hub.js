@@ -226,7 +226,6 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   const today = () => meetingConnection.today();
   const writable = () => snapshot.date >= today();
   const hiddenTaskId = "task-13";
-  const primaryTasks = snapshot.tasks.filter(task => task.id.startsWith("task-") && task.id !== hiddenTaskId);
   host.innerHTML = '<div class="ap-app"><div class="ap-header"><header class="mh-date-band"></header>' +
     '<div class="ap-nav"><div class="ap-summary"><span class="ap-date-context" hidden></span><strong id="aw-completion-count"></strong><span class="ap-save-slot"><span id="aw-completion-status" class="ap-save-status" role="status"></span></span></div><div class="ap-days" role="group" aria-label="表示する日付"></div>' +
     '<div class="ap-action-slot"><button type="button" data-overview-action="edit">担当を修正</button><span class="ap-read-only" hidden>閲覧専用</span></div></div>' +
@@ -273,6 +272,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   }
 
   function taskTable() {
+    const primaryTasks = snapshot.tasks.filter(task => task.id.startsWith("task-") && task.id !== hiddenTaskId);
     const rows = primaryTasks.map(task => {
       return '<tr data-completion-item="' + task.id + '"' + done(task.id) + '><th scope="row">' + escapeHtml(task.name) +
         '</th><td class="ap-names">' + personNames(snapshot.assignments[task.id]) + '</td><td>' + textCell(task.id) +
@@ -283,7 +283,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   }
 
   function floorTable() {
-    const headers = [[27,"リネン"],[34,"ベッドメイク"],[41,"客室点検"]]
+    const headers = [[27,"リネン"],[34,"ベッドメイク"],[41,snapshot.schedule?.modes[snapshot.date]==="checkout"?"パントリー掃除":"客室点検"]]
       .filter(([column])=>snapshot.tasks.some(task=>task.id.startsWith("floor-")&&task.id.endsWith("-"+column)));
     if (!headers.length) return "";
     const rows = [13,14,15,16,17,18].map((row, index) => '<tr><th scope="row">' + (index+1) + '階</th>' +
@@ -427,8 +427,16 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
  const hiddenTasks=new Set(['task-14','task-15','task-23','task-24','task-25']);
  const renamedTasks={'task-16':'２階片付け','common-21':'呈茶／客室案内'};
  const allTasks=data.tasks.filter(task=>!removedTasks.has(task.id)&&!hiddenTasks.has(task.id));
+ const checkoutNames={'task-23':'備品・化粧水補充','task-24':'冷蔵庫霜取り','clean-21':'リネン室'};
+ const checkoutTasks=data.tasks.map(task=>task.id.startsWith('floor-')&&task.id.endsWith('-41')
+  ? {...task,group:'パントリー掃除'}:{...task});
+ function taskName(task,labels,date){
+  return (businessSchedule?.modes[date]==='checkout' ? checkoutNames[task.id] : undefined)
+   ||renamedTasks[task.id]||labels[task.id]
+   ||(task.id.startsWith('floor-') ? (Number(task.id.split('-')[1])-12)+'階' : task.name);
+ }
  let tasks=allTasks;const empty=()=>Object.fromEntries(tasks.map(t=>[t.id,{main:'ーー',sub:'ーー'}]));
- const groups=['ミーティング前の業務','共通業務','リネン','ベッドメイク','客室点検','清掃業務'];
+ const groups=['ミーティング前の業務','共通業務','リネン','ベッドメイク','客室点検','清掃業務','パントリー掃除'];
  const makeUnits=()=>groups.flatMap(group=>{
   const items=tasks.filter(task=>task.group===group);
   if(items[0]?.id.startsWith('floor-'))return [{name:group,group:'フロア別',items}];
@@ -705,7 +713,9 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   } catch(error) {showError(error);return;}
   root.dataset.day=date>availableDates()[0]?'tomorrow':'today';
   const allowed = businessSchedule.tasks[date];
-  tasks = allTasks.filter(task=>!allowed || allowed.includes(task.id));
+  const checkout=businessSchedule.modes[date]==='checkout';
+  tasks = (checkout?checkoutTasks:allTasks).filter(task=>!allowed || allowed.includes(task.id));
+  if(checkout)tasks=tasks.map(task=>task.id.startsWith('task-')?{...task,group:'ミーティング前の業務'}:task);
   const scope=intent==='view'?'progress':monitor?undefined:'edit';
   return request('load',{date,scope,reuse:intent==='view'}).then(result=>{
     if ((intent==='assign'||intent==='edit') && !result.attendanceRegistered && root.closest('[data-screen]').hidden===false) {
@@ -718,7 +728,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
       data.front=result.front;
     }
     tasks.forEach(task=>{
-      const label=renamedTasks[task.id]||result.labels[task.id]||task.name;
+      const label=taskName(task,result.labels,date);
       task.name=task.id.startsWith('floor-')?label+' '+task.group:label;
     });
     units=makeUnits();
@@ -894,7 +904,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
     const focusKey=focused?.dataset.completion;
     const focusAction=focused?.dataset.action;
     tasks.forEach(task=>{
-      const label=renamedTasks[task.id]||result.labels[task.id]||task.name;
+      const label=taskName(task,result.labels,current.date);
       task.name=task.id.startsWith('floor-')?label+' '+task.group:label;
     });
     units=makeUnits();
@@ -1038,7 +1048,12 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
     {label:'本日',day:'today',date:schedule.today},
     {label:'明日',day:'tomorrow',date:schedule.tomorrow}
   ];
-  const assign=[days[0],plannedReopening?{label:'営業再開日',day:'tomorrow',date:schedule.reopening}:days[1]];
+  const assign=[days[0],days[1]];
+  if(plannedReopening){
+   const reopening={label:'営業再開日',day:'tomorrow',date:schedule.reopening};
+   if(schedule.modes[schedule.tomorrow]==='closed')assign[1]=reopening;
+   else assign.push(reopening);
+  }
   const section=(intent,title,options)=>`<section data-aw-entry="${intent}" aria-label="${title}の日付選択"><div class="aw-start-options">${options.map(({label,day,date})=>{
     const mode=schedule.modes[date];
     const note=mode==='closed'?'休館日・業務なし':mode==='checkout'?(intent==='assign'?'休館日・朝の業務あり':'朝の業務あり'):mode==='reopen'&&label!=='営業再開日'?'営業再開':'';
@@ -1180,7 +1195,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
     return `<section class="aw-section" aria-label="${esc(group)}">${table(list,!readOnly,assignments,floors,group,state.view==='view'?state.completion:null)}</section>`;
   };
   const summary=state.view==='view'?`<strong id="aw-completion-count" aria-live="polite">${completionCount()}</strong>　<span id="aw-completion-status" role="status"></span>`:`${tasks.length}業務　／　主担当未割当 ${unassigned}件`;
-  main.innerHTML=`<div class="aw-edit-body">${saved?'<div class="aw-saved"><strong>スプレッドシートに保存しました</strong></div>':''}<p>${summary}</p><div class="aw-review">${[[groups[0],groups[5],groups[1]],groups.slice(2,5)].map(gs=>`<div>${gs.map(reviewSection).join('')}</div>`).join('')}</div></div><div class="aw-attendance-footer">${readOnly?'':'<button type="button" class="aw-primary" data-action="save">担当を確定</button>'}</div>`;
+  main.innerHTML=`<div class="aw-edit-body">${saved?'<div class="aw-saved"><strong>スプレッドシートに保存しました</strong></div>':''}<p>${summary}</p><div class="aw-review">${[[groups[0],groups[5],groups[1]],groups.slice(2,5).concat('パントリー掃除').filter(group=>tasks.some(task=>task.group===group))].map(gs=>`<div>${gs.map(reviewSection).join('')}</div>`).join('')}</div></div><div class="aw-attendance-footer">${readOnly?'':'<button type="button" class="aw-primary" data-action="save">担当を確定</button>'}</div>`;
  }
  root.addEventListener('click',e=>{
   const excluded=e.target.closest('[data-exclude-attendance]');
@@ -1447,10 +1462,11 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
     attendance:emptyAttendance(),handover:[],completion:{},labels:{}
    };
    const allowed=businessSchedule?.tasks[homeDate];
-   const tracked=allTasks.filter(({id})=>Object.hasOwn(completion,id)&&(!allowed||allowed.includes(id)));
-   const remaining=tracked.filter(({id})=>!completion[id]).map(({id,group,name})=>{
-    const label=renamedTasks[id]||labels[id];
-    return !label?name:id.startsWith('floor-')?label+' '+group:label;
+   const available=businessSchedule?.modes[homeDate]==='checkout'?checkoutTasks:allTasks;
+   const tracked=available.filter(({id})=>Object.hasOwn(completion,id)&&(!allowed||allowed.includes(id)));
+   const remaining=tracked.filter(({id})=>!completion[id]).map(task=>{
+    const label=taskName(task,labels,homeDate);
+    return task.id.startsWith('floor-')?label+' '+task.group:label;
    });
    return {
     error:homeError,
