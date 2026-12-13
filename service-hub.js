@@ -738,6 +738,11 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
     const view=intent==='view'?'view':intent==='attendance'?'attendance':!result.attendanceRegistered?'attendance-required':intent==='edit'?'review':'wizard';
     state={date,step:0,view,directReview:intent==='edit',attendance:intent==='view'?result.attendance:uniqueAttendance(result.attendance),attendanceAtLoad:structuredClone(result.attendance),attendanceRegistered:result.attendanceRegistered,draft:result.assignments,labels:result.labels,completion:Object.fromEntries(Object.entries(result.completion??{}).filter(([id])=>tasks.some(task=>task.id===id))),notes:result.notes??{},handover:result.handover??[]};
     state.attendanceDraftWarning=result.attendanceDraftWarning;
+    if(view==='attendance'){
+      state.autoAttendance=result.autoAttendance;
+      state.reviewEntries=result.reviewEntries||[];
+      state.attendanceDraftExcluded=[];
+    }
     if(view==='attendance')state.attendanceOpenedOn=businessSchedule.today;
     target=null;
     activeShift=0;
@@ -794,7 +799,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   }
  }
  function pendingAttendanceDraftReviews(){
-  return (state.attendanceDraft?.entries??[]).filter(({person,review})=>
+  return (state.attendanceDraft?.entries??state.reviewEntries??[]).filter(({person,review})=>
     review &&
     !state.attendance.slice(0,frontIndex).some(group=>group.includes(person)) &&
     !state.attendanceDraftExcluded.includes(person));
@@ -1108,7 +1113,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   const entry=currentEntry==='attendance'?section('attendance','出勤者',assign):section('assign','担当割り',assign);
   const saved=state.savedPickerDate;
   const isAttendance=currentEntry==='attendance';
-  const message=saved?`<div class="aw-actions aw-picker-result"><span class="aw-attendance-status" role="status">${saved===schedule.today?'本日':'明日'}の${isAttendance?'出勤者':'担当割り'}を保存しました</span>
+  const message=saved?`<div class="aw-actions aw-picker-result"><span class="aw-attendance-status" role="status">${saved===schedule.today?'本日':saved===schedule.reopening?'営業再開日':'明日'}の${isAttendance?'出勤者':'担当割り'}を保存しました</span>
     <button type="button" data-action="${isAttendance?'assign-entry':'saved-progress-entry'}">${isAttendance?'担当割りへ':'担当・進捗へ'}</button></div>`:'';
   main.innerHTML=`<div class="aw-home" ${plannedReopening?'data-reopening':''}>${entry}</div>${message}`;
   if(!isAttendance){
@@ -1147,10 +1152,10 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   const draftStatus=state.attendanceDraftLoading?'シフト表を確認中…':
     state.attendanceDraftMessage||(draft?'シフト表から読み込み済み・未確認　'+
       new Date(draft.readAt).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo'}):'');
-  if(draftAvailable){
-    headerTitle.innerHTML=`<span role="status">${esc(draftStatus||(state.attendanceRegistered?'登録済み':''))}</span>`;
+  if(draftAvailable||state.autoAttendance){
+    headerTitle.innerHTML=`<span role="status">${esc(draftStatus||(state.autoAttendance?'自動登録済み'+(pendingReviews.length?'・要確認 '+pendingReviews.length+'名':''):state.attendanceRegistered?'登録済み':''))}</span>`;
     headerTitle.style.marginInlineEnd='auto';
-    headerActions.insertAdjacentHTML('afterbegin',`<button type="button" data-action="reload-attendance-draft" ${state.attendanceDraftLoading?'disabled':''}>シフト表から再読込</button>`);
+    if(draftAvailable)headerActions.insertAdjacentHTML('afterbegin',`<button type="button" data-action="reload-attendance-draft" ${state.attendanceDraftLoading?'disabled':''}>シフト表から再読込</button>`);
   }
   main.innerHTML=`
     <div class="aw-edit-body" style="flex-direction:column">
@@ -1244,7 +1249,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
  }
  root.addEventListener('click',e=>{
   const excluded=e.target.closest('[data-exclude-attendance]');
-  if(excluded&&state.view==='attendance'&&state.attendanceDraft){
+  if(excluded&&state.view==='attendance'&&(state.attendanceDraft||state.reviewEntries?.length)){
     state.attendanceDraftExcluded.push(excluded.dataset.excludeAttendance);
     render();
     return;
