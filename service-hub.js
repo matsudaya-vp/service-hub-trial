@@ -19,7 +19,7 @@ const pagesConnection = (() => {
     const started = onTiming ? performance.now() : 0;
     const result = await fetch(api, {
       method: 'POST', credentials: 'omit', cache: 'no-store', redirect: 'follow',
-      ...(action === 'load' ? { signal:AbortSignal.timeout(20000) } : {}),
+      signal:AbortSignal.timeout(action==='load'?20000:30000),
       headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
       body: JSON.stringify({ action, ...payload })
     });
@@ -473,21 +473,22 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
  let homeRequest;
  const progressCache=new Map();
  const progressRequests=new Map();
- let editPrefetch;
+ const editReads=new Map();
  function readEdit(date){
   const identity=meetingConnection.registration()?.session;
-  if(!identity||date!==meetingConnection.today())return meetingConnection.request('load',{date,scope:'edit'});
+  if(!identity||![meetingConnection.today(),businessSchedule?.tomorrow].includes(date))return meetingConnection.request('load',{date,scope:'edit'});
+  const editPrefetch=editReads.get(date);
   if(editPrefetch?.date===date&&editPrefetch.identity===identity&&
      (editPrefetch.at===undefined||Date.now()-editPrefetch.at<15000)){
     return editPrefetch.promise.then(data=>structuredClone(data));
   }
   const entry={date,identity};
-  editPrefetch=entry;
+  if(editReads.size>=3)editReads.delete(editReads.keys().next().value); editReads.set(date,entry);
   entry.promise=meetingConnection.request('load',{date,scope:'edit'}).then(data=>{
     entry.at=Date.now();
     return data;
   }).catch(error=>{
-    if(editPrefetch===entry)editPrefetch=undefined;
+   if(editReads.get(date)===entry)editReads.delete(date);
     throw error;
   });
   return entry.promise.then(data=>structuredClone(data));
@@ -597,7 +598,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   session=Boolean(meetingConnection.registration());
   try {
    if(action==='save'||action==='save-attendance'){
-    if(editPrefetch?.date===payload.date)editPrefetch=undefined;
+   editReads.delete(payload.date);
     const loaded=records[payload.date];
     if(!loaded || loaded.revision!==payload.revision) throw new Error('担当データを読み直してください。');
     const attendance=payload.attendance??loaded.attendance;
@@ -625,7 +626,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
      }
     }
     Object.assign(loaded,{attendance,halfDay,assignments,revision:result.revision});
-    if(editPrefetch?.date===payload.date)editPrefetch=undefined;
+   editReads.delete(payload.date);
     progressCache.delete(payload.date);
     progressRequests.delete(payload.date);
     persistDate(payload.date);
@@ -636,7 +637,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
     : action==='load'&&payload.scope==='edit' ? await readEdit(payload.date)
     : await meetingConnection.request(action,payload);
    if(['text','completion'].includes(action)){
-    if(editPrefetch?.date===payload.date)editPrefetch=undefined;
+   editReads.delete(payload.date);
     progressCache.delete(payload.date);
     progressRequests.delete(payload.date);
    }
@@ -654,6 +655,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
  }
  let busy=false;
  function finishBusy(){
+  main.inert=headerActions.inert=false;
   busy=false;
   queueMicrotask(()=>{if(!busy)root.dispatchEvent(new Event('assignment-idle',{bubbles:true}));});
  }
@@ -797,14 +799,20 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
     !state.attendance.slice(0,frontIndex).some(group=>group.includes(person)) &&
     !state.attendanceDraftExcluded.includes(person));
  }
+ function startSaving(){
+  busy=true;
+  for(const el of [main,headerActions])el.inert=true;
+  const submit=main.querySelector('[data-action="save"],[data-action="save-attendance"]');
+  if(submit)submit.textContent='保存中…';
+ }
  function save(){
   if(busy)return;
   const assignments=structuredClone(state.draft);
   tasks.forEach(task=>keepPrimaryOnly(assignments[task.id]));
   for(const id of removedTasks)delete assignments[id];
   const payload={date:state.date,revision,assignments};
-  busy=true;
-  render();
+  startSaving();
+
   request('save',payload).then(()=>{
     finishBusy();
     returnHome(payload.date);
@@ -824,8 +832,8 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
     return;
   }
   const payload={date:state.date,revision,attendance:state.attendance,attendanceOpenedOn:state.attendanceOpenedOn};
-  busy=true;
-  render();
+  startSaving();
+
   request('save-attendance',payload).then(()=>{
     finishBusy();
     returnHome(payload.date);
@@ -845,6 +853,13 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   const values=Object.values(state.completion);
   return `完了チェック ${values.filter(Boolean).length} / ${values.length}件`;
  }
+ let completionTail=Promise.resolve();
+ const uncertain=new Set();
+ window.addEventListener('beforeunload',event=>{
+  if(completionWrites||busy&&main.querySelector('[data-action="save"],[data-action="save-attendance"]')){
+   event.preventDefault();event.returnValue='';
+  }
+ });
  async function changeCompletion(box){
   const current=state;
   const id=box.dataset.completion;
@@ -852,25 +867,54 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   const previous=current.completion[id];
   box.disabled=true;
   completionWrites++;
-  overviewUI?.setSaving(true);
+  const ui=overviewUI;
+  ui?.element.querySelectorAll('[data-overview-day],[data-overview-action],[data-overview-edit-text]').forEach(el=>el.disabled=true);
   completionVersion++;
-  note.textContent='保存中…';
+  const checked=box.checked;
+  const item=box.closest('[data-completion-item]')??box.closest('tr');
+  const token=current.date+':'+id;
+  current.completion[id]=checked;
+  item.classList.toggle('aw-completion-done',checked);
+  main.querySelector('#aw-completion-count').textContent=completionCount();
+  note.textContent='保存中… '+completionWrites+'件';
   try {
-    const result=await request('completion',{date:current.date,id,checked:box.checked});
+   const work=completionTail.then(async()=>{
+    try{return await request('completion',{date:current.date,id,checked});}
+    catch(error){
+     progressCache.delete(current.date);progressRequests.delete(current.date);
+     const fresh=await readProgress(current.date,false);
+     if(fresh.completion?.[id]!==checked)throw error;
+     return {checked};
+    }
+   });
+   completionTail=work.catch(()=>{});
+   const result=await work;
+   uncertain.delete(token);
+   box.removeAttribute('aria-invalid');
     current.completion[id]=result.checked;
     if(current!==state||!box.isConnected)return;
     box.checked=result.checked;
     (box.closest('[data-completion-item]')??box.closest('tr')).classList.toggle('aw-completion-done',result.checked);
     main.querySelector('#aw-completion-count').textContent=completionCount();
-    note.textContent='保存済';
+
   }catch(error){
-    if(current!==state||!box.isConnected)return;
+   current.completion[id]=previous;
+   uncertain.add(token);
+   if(current!==state||!box.isConnected)return;
+   item.classList.toggle('aw-completion-done',previous);
+   main.querySelector('#aw-completion-count').textContent=completionCount();
+   box.setAttribute('aria-invalid','true');
     box.checked=previous;
     note.textContent=error.message||'保存できませんでした。';
   }finally{
     completionWrites--;
     box.disabled=false;
-    if(!completionWrites)overviewUI?.setSaving(false);
+   if(current===state&&box.isConnected){
+    note.textContent=completionWrites?'保存中… '+completionWrites+'件':
+     [...uncertain].some(k=>k.startsWith(current.date+':'))?'保存未確認・再確認してください':'保存済';
+    if(!completionWrites)ui?.element.querySelectorAll('[data-overview-day],[data-overview-action],[data-overview-edit-text]').forEach(el=>el.disabled=false);
+   }
+   if(!completionWrites)root.dispatchEvent(new Event('assignment-idle',{bubbles:true}));
     scheduleProgressRead();
   }
  }
@@ -1042,7 +1086,8 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   const plannedReopening=schedule.reopening>schedule.tomorrow;
   if(!monitor && !document.hidden && !root.closest('[data-screen]').hidden &&
      (currentEntry==='attendance'||currentEntry==='assign') && meetingConnection.registration()){
-    void readEdit(schedule.today).catch(()=>{});
+   void readEdit(schedule.today).catch(()=>{});
+   if(schedule.modes[schedule.tomorrow]!=='closed')void readEdit(schedule.tomorrow).catch(()=>{});
   }
   const days=[
     {label:'本日',day:'today',date:schedule.today},
@@ -1376,7 +1421,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
  }
  root.demoWorkflow={
   draftsReady,
-  isBusy:()=>busy,
+  isBusy:()=>busy||completionWrites>0,
   setProgressScreenActive(active){
    if(progressScreenActive===active)return;
    progressScreenActive=active;
@@ -1441,8 +1486,8 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
    homeRequest=work;
    work.promise=(async()=>{
     try {
-    await loadBusinessSchedule();
-    const data=await request('load',{date,scope:'progress',reuse:true});
+    const [data]=await Promise.all([request("load",{date,scope:"progress",reuse:true}),loadBusinessSchedule()]);
+
     if(date!==meetingConnection.today()||homeRequest!==work)return;
     homeRecord={date,data};
     homeError='';
@@ -1778,7 +1823,7 @@ function createRoomInspection(root, openInspection) {
       !busy && !pendingLoad && !pendingChecks.size && !inspectionWrites && !root.querySelector('dialog[open]');
   }
 
-  async function pollInspection() {
+ async function pollInspection() {
     if (polling || !canPollInspection()) return;
     const generation = writeGeneration;
     polling = true;
@@ -1882,7 +1927,7 @@ function createRoomInspection(root, openInspection) {
       }
       failedEdits.get(key)?.remove();
       failedEdits.delete(key);
-      syncText.textContent = '保存しました。';
+      syncText.textContent = inspectionWrites>1||inspectionBatches.size?'保存中…':failedEdits.size?'保存未確認':'保存しました。';
       return true;
     } catch (error) {
       failedEdits.get(key)?.remove();
@@ -1930,7 +1975,7 @@ function createRoomInspection(root, openInspection) {
     if (document.hidden) for (const {room} of inspectionBatches.values()) flushInspection(room);
   });
   window.addEventListener('beforeunload', event => {
-    if (inspectionBatches.size || inspectionWrites) {
+    if (inspectionBatches.size || inspectionWrites || pendingFields.size) {
       event.preventDefault();
       event.returnValue = '';
     }
@@ -2339,13 +2384,14 @@ function createRoomInspection(root, openInspection) {
       input.focus();
     });
     cancel.addEventListener('click', closeEditor);
-    let editingDate;
+    const originalSaveLabel=save.textContent; let editingDate;
     edit.addEventListener('click',()=>{editingDate=meetingConnection.today();});
     form.addEventListener('submit', async event => {
       event.preventDefault();
       if (save.disabled) return;
       save.disabled = cancel.disabled = input.readOnly = true;
-      alert.textContent = '';
+      alert.textContent = '保存中…';
+      save.textContent='保存中…';
       try {
         const result = await serviceWorkflow.saveHomeHandover(id, input.value, previous, editingDate);
         refresh(result.text);
@@ -2354,6 +2400,7 @@ function createRoomInspection(root, openInspection) {
         alert.textContent = error.message || '申し送りを保存できませんでした。';
         input.focus();
       } finally {
+        save.textContent=originalSaveLabel;
         save.disabled = cancel.disabled = input.readOnly = false;
       }
     });
