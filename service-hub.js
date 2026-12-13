@@ -593,7 +593,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
     const loaded=records[payload.date];
     if(!loaded || loaded.revision!==payload.revision) throw new Error('担当データを読み直してください。');
     const attendance=payload.attendance??loaded.attendance;
-    const assignments=structuredClone(payload.assignments??loaded.assignments);
+    const assignments=structuredClone({...loaded.assignments,...payload.assignments});
     if(action==='save-attendance'){
      for(const {id,role} of affectedAssignments(loaded.attendance,attendance,assignments)) assignments[id][role]=unassignedValue;
     }
