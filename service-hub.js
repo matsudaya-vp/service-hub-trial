@@ -1789,7 +1789,10 @@ function createRoomInspection(root, openInspection) {
         if (syncText.textContent === '客室データを読み込んでいます。') syncText.textContent = '';
         return false;
       }
+      const recovered=offline;
+      connectionRestored();
       applySnapshot(snapshot);
+      if(recovered) notifyHome();
       updateSaveStatus();
       mapError.textContent = '';
       return true;
@@ -1797,6 +1800,7 @@ function createRoomInspection(root, openInspection) {
       const message = error?.message || '客室データを取得できませんでした。';
       syncText.textContent = message;
       mapError.textContent = message;
+      if (connectionError(error)) scheduleRead();
       return false;
     }).finally(() => { pendingLoad = null; syncAfterWake(); });
     return pendingLoad;
@@ -1832,7 +1836,7 @@ function createRoomInspection(root, openInspection) {
   }
 
  async function pollInspection() {
-    if (polling || !canPollInspection()) return;
+    if (polling || reconnectTimer!==undefined || !canPollInspection()) return;
     const generation = writeGeneration;
     polling = true;
     try {
@@ -1855,12 +1859,16 @@ function createRoomInspection(root, openInspection) {
         else applySnapshot(snapshot);
       }
       lastRoomRead = Date.now();
-      if (pollError && syncText.textContent === pollError) syncText.textContent = '';
+      if (offline || pollError && syncText.textContent === pollError) {
+        connectionRestored();
+        updateSaveStatus();
+      }
       pollError = '';
     } catch (error) {
       if (generation === writeGeneration && canPollInspection() && !syncText.textContent.includes('保存未確認')) {
         pollError = error?.message || '客室データを更新できませんでした。次の自動更新で再試行します。';
         syncText.textContent = pollError;
+        if (connectionError(error)) scheduleRead();
       }
     } finally {
       polling = false; syncAfterWake();
@@ -1876,6 +1884,39 @@ function createRoomInspection(root, openInspection) {
   const journalWrites = new Map();
   const wait = ms => new Promise(resolve => setTimeout(resolve,ms));
   let resumeNeeded = false;
+  let reconnectTimer, readFailures=0, wakeWriter, offline=false;
+  const backoff=n=>[1000,2000,4000,8000,15000,30000][Math.min(n,5)];
+  const connectionError=e=>!e?.accessDenied && (/通信状況/.test(e?.message) ||
+    ['TimeoutError','AbortError'].includes(e?.name));
+  function connectionRestored() {
+    clearTimeout(reconnectTimer);
+    reconnectTimer=undefined;
+    readFailures=0;
+    offline=false;
+    mapError.textContent='';
+  }
+  function scheduleRead() {
+    offline=true;
+    lastRoomRead=0;
+    updateSaveStatus();
+    mapError.textContent=syncText.textContent;
+    if (reconnectTimer!==undefined || document.hidden) return;
+    reconnectTimer=setTimeout(()=>{
+      reconnectTimer=undefined;
+      if (document.hidden) return;
+      if (inspectionWrites || pendingChecks.size || pendingLoad || polling || root.querySelector('dialog[open]')) {
+        scheduleRead(); return;
+      }
+      void refreshMap();
+    },backoff(readFailures++));
+  }
+  function waitForNetwork(delay) {
+    return new Promise(resolve=>{
+      const timer=setTimeout(done,delay);
+      function done(){clearTimeout(timer);wakeWriter=undefined;resolve();}
+      wakeWriter=done;
+    });
+  }
   let backupWarning = false;
   let restored = false;
   let keyPromise;
@@ -1979,7 +2020,7 @@ function createRoomInspection(root, openInspection) {
   }
   function updateSaveStatus(success=false) {
     const pending=inspectionWrites+inspectionBatches.size;
-    syncText.textContent=(pending?'保存中（残り'+pending+'件）':success?'保存しました。':'')+
+    syncText.textContent=(offline?'再接続中'+(pending?'・未送信 '+pending+'件':''):pending?'保存中（残り'+pending+'件）':success?'保存しました。':'')+
       (failedEdits.size?' 要確認 '+failedEdits.size+'件':'')+
       (backupWarning && pending?' 端末に一時保存できません。画面を閉じないでください。':'');
   }
@@ -1993,11 +2034,14 @@ function createRoomInspection(root, openInspection) {
     let verify=recheck || resumeNeeded || pendingLoad || Date.now()-lastRoomRead>=30000 ||
       compareJob(job,room,date)==='saved';
     if (pendingLoad) await pendingLoad;
-    for (let attempt=0;attempt<4;attempt++) {
+    let attempt=0, networkFailures=0;
+    for (;;) {
       try {
         if (verify) {
           const latest=await run('loadServiceHubTrial');
+          connectionRestored();
           applySnapshot(latest);
+          updateSaveStatus();
         }
         const state=compareJob(job,room,date);
         if (state==='conflict') {
@@ -2010,6 +2054,7 @@ function createRoomInspection(root, openInspection) {
         if (verify && e.checks) edit.checks=e.checks.filter(c=>room.checks[c.index]!==c.value);
         if (verify && e.post && room.post===e.post.value) delete edit.post;
         const result=await run('saveServiceHubTrial',edit);
+        connectionRestored();
         if (e.field==='inspection') {
           room.checks=result.checks; version=result.version;
           if (edit.post) room.post=result.post;
@@ -2017,13 +2062,23 @@ function createRoomInspection(root, openInspection) {
         forget(job);
         return true;
       } catch(error) {
+        if (connectionError(error)) {
+          offline=true;
+          lastRoomRead=0;
+          verify=true;
+          updateSaveStatus();
+          await waitForNetwork(backoff(networkFailures++));
+          continue;
+        }
         if (!transient(error) || attempt===3) {
+          offline=false;
           showFailure(job,'保存未確認。'+error.message);
           return false;
         }
         verify=true;
         syncText.textContent=e.room+'号室 保存を確認中…';
         if (!error.message.includes('客室データが更新')) await wait([600,1500,3000][attempt]);
+        attempt++;
       }
     }
   }
@@ -2041,6 +2096,7 @@ function createRoomInspection(root, openInspection) {
       updateSaveStatus(ok);
       if (recheck && selected) { showFloor(activeFloor,selected.number); renderMap(); }
       if (!inspectionWrites && resumeNeeded) setTimeout(syncAfterWake,0);
+      if (!inspectionWrites && !inspectionBatches.size && ok) notifyHome();
       return ok;
     });
     writeTail=operation.catch(()=>false);
@@ -2125,7 +2181,9 @@ function createRoomInspection(root, openInspection) {
     if (now >= lastWake && now-lastWake < 1200 && (pendingLoad || resumeNeeded || lastRoomRead >= lastWake)) return;
     lastWake=now;
     lastRoomRead=0;
+    wakeWriter?.();
     resumeNeeded=true;
+    if (roomScreen.hidden) notifyHome(true);
     syncAfterWake();
   }
   document.addEventListener('visibilitychange',()=>{
@@ -2135,7 +2193,11 @@ function createRoomInspection(root, openInspection) {
       for (const {room} of inspectionBatches.values()) flushInspection(room);
     } else markWake();
   });
+  window.addEventListener('offline',()=>{offline=true;lastRoomRead=0;updateSaveStatus();});
   window.addEventListener('online',()=>{ lastWake=-Infinity; markWake(); });
+  function notifyHome(wake=false) {
+    if(roomScreen.hidden && !document.hidden) window.dispatchEvent(new CustomEvent('mh-room-sync',{detail:{wake}}));
+  }
   window.addEventListener('pageshow',e=>{ if (e.persisted) markWake(); });
   window.addEventListener('focus',()=>{ if (Date.now()-lastRoomRead>=15000) markWake(); });
   for (const dialog of [picker,noteEditor]) dialog.addEventListener('close',syncAfterWake);
@@ -2281,7 +2343,9 @@ function createRoomInspection(root, openInspection) {
       administratorView = enabled;
       selectRoom(selected);
     },
+    syncStatus(){return offline ? '再接続中' : inspectionWrites || pendingChecks.size ? '保存中' : '取得できません';},
     async loadPendingPost(today) {
+      if (inspectionWrites || pendingChecks.size) return null;
       if (!ready || date !== today || Date.now() - lastRoomRead >= 15000) {
         if (!await refreshMap()) return null;
       }
@@ -2572,6 +2636,11 @@ function createRoomInspection(root, openInspection) {
     if (window.lucide) window.lucide.createIcons({ attrs: { width: 16, height: 16, 'stroke-width': 1.5 } });
   }
 
+  window.addEventListener('mh-room-sync',event=>{
+    if (homePage.hidden || document.hidden) return;
+    if(event.detail.wake && !hub.querySelector('dialog[open]')) void refreshMeetingHome();
+    void refreshHomeRooms();
+  });
   let homeRoomDate;
   async function refreshHomeRooms() {
     const today = meetingConnection.today();
@@ -2582,7 +2651,7 @@ function createRoomInspection(root, openInspection) {
     list.replaceChildren();
     const pending = await roomInspection.loadPendingPost(today);
     if (homePage.hidden || today !== meetingConnection.today()) return;
-    count.textContent = pending === null ? '取得できません' : `${pending.length}室`;
+    count.textContent = pending === null ? roomInspection.syncStatus() : `${pending.length}室`;
     list.replaceChildren(...(pending ?? []).map(number => {
       const item = document.createElement('li');
       const button = document.createElement('button');
