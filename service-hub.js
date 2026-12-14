@@ -592,7 +592,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
 (()=>{
  const root=document.getElementById('assignee-wizard');const data=JSON.parse(document.getElementById('aw-source').textContent);const removedTasks=new Set(["task-13","task-17","task-18","common-22"]);
  const hiddenTasks=new Set(['task-14','task-15','task-23','task-24','task-25']);
- const renamedTasks={'task-16':'２階片付け','common-21':'呈茶／客室案内'};
+ const renamedTasks={'task-16':'２階 終了確認','common-21':'呈茶／客室案内'};
  const allTasks=data.tasks.filter(task=>!removedTasks.has(task.id)&&!hiddenTasks.has(task.id));
  const checkoutNames={'task-23':'備品・化粧水補充','task-24':'冷蔵庫霜取り','clean-21':'リネン室'};
  const checkoutTasks=data.tasks.map(task=>task.id.startsWith('floor-')&&task.id.endsWith('-41')
