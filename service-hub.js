@@ -35,6 +35,7 @@ const hubNetwork = (() => {
     for(const item of activeReads)item.controller.abort();
   });
   window.addEventListener('online',()=>wake(true));
+  window.addEventListener('focus',()=>{if(Date.now()-lastWake>=15000)wake();});
   document.addEventListener('visibilitychange',()=>{ if(document.hidden)lastWake=0;else wake(); });
   window.addEventListener('pageshow',e=>{if(e.persisted)wake();});
   document.addEventListener('resume',()=>wake());
@@ -280,11 +281,11 @@ const meetingConnection = (() => {
           sent++;
           return await once(action,payload,owner);
         }catch(e){
-          if(!e.network)throw e;
+          if(!e.network || action==='completion')throw e;
           validate();
           if(!waiting){waiting=true;hubNetwork.warning(1);}
           verify=true;
-          if(action==='completion' ? Date.now()-started>120000 || attempt>=14 : Date.now()-started>12000 || attempt>=4)break;
+          if(Date.now()-started>12000 || attempt>=4)break;
           await hubNetwork.pause([800,1600,3200,5600,10000,15000][Math.min(attempt,5)]);
         }
       }
@@ -1035,6 +1036,113 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
  }
  let completionTail=Promise.resolve();
  const uncertain=new Set();
+ // Only IDs, booleans and salted fingerprints go into the progress outbox.
+ const progressPrefix='mh-progress-trial-v1:';
+ const stamp=document.createElement('small');
+ stamp.style.cssText='display:block;font-size:13px;padding:3px 10px;text-align:right;background:#eef5ef;color:#244838';
+ stamp.hidden=true;
+ const digestProgress=async data=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',
+   new TextEncoder().encode(JSON.stringify(data)))),b=>b.toString(16).padStart(2,'0')).join('');
+ let syncing=false, syncedDay='', syncedAt='', progressWarning='';
+ stamp.setAttribute('role','status');
+ stamp.addEventListener('click',()=>{
+   for(const key of progressKeys()){
+     const raw=localStorage.getItem(key);
+     if(!raw)continue;
+     const e=JSON.parse(raw);
+     if(e.day===meetingConnection.today())continue;
+     const task=tasks.find(t=>t.id===e.id);
+     if(window.confirm(e.date+' '+(task?.name||e.id)+' '+(e.checked?'完了':'解除')+' は未確認です。台帳を確認のうえ、端末の未送信記録を破棄しますか？'))clearProgress({key,raw});
+   }
+   void recoverProgress();
+ });
+ function progressKeys(){return Object.keys(localStorage).filter(k=>k.startsWith(progressPrefix));}
+ function showSync(){
+   const hub=document.querySelector('#matsudaya-service-hub');
+   const pane=hub.querySelector('.mh-main');
+   if(!stamp.isConnected)pane.prepend(stamp);
+   let n=0;
+   try{n=progressKeys().length;}catch{progressWarning='端末保存を利用できません';}
+   stamp.textContent=[progressWarning,n?'進捗 未確認 '+n+'件':'',syncedAt&&syncedDay===meetingConnection.today()?'進捗取得 '+syncedAt:''].filter(Boolean).join(' ｜ ');
+   stamp.hidden=!stamp.textContent||(!n&&!progressWarning&&!isProgressVisible()&&hub.querySelector('.mh-home').hidden);
+   stamp.style.display=stamp.hidden?'none':'block';
+   stamp.style.background=n||progressWarning?'#fff2ce':'#eef5ef';
+ }
+ function markProgressRead(day){
+   if(day===meetingConnection.today())syncedDay=day;
+   if(day===meetingConnection.today())syncedAt=new Date().toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit'});
+   showSync();
+ }
+ async function stageProgress(date,id,checked,expected){
+   const session=meetingConnection.registration()?.session;
+   if(!session)throw Error('再ログインしてください。');
+   const key=progressPrefix+date+':'+id;
+   const entry={date,id,checked,day:expected.day,previous:expected.previous,nonce:crypto.randomUUID()};
+   entry.proof=await digestProgress([session,entry,expected.assignment,expected.label]);
+   const raw=JSON.stringify(entry);
+   if(meetingConnection.identity()!==expected.owner)throw Error('ログインが変わりました。');
+   localStorage.setItem(key,raw);
+   showSync();
+   return {key,raw};
+ }
+ function clearProgress({key,raw}){
+   if(localStorage.getItem(key)===raw)localStorage.removeItem(key);
+   showSync();
+ }
+ async function recoverProgress(){
+   if(document.hidden||window.navigator?.onLine===false||syncing||completionWrites||busy||!meetingConnection.registration())return;
+   syncing=true;
+   try{
+     const owner=meetingConnection.identity(), day=meetingConnection.today();
+     const byDay=new Map();
+     for(const key of progressKeys()){
+       const raw=localStorage.getItem(key);
+       if(!raw)continue;
+       const {proof,...entry}=JSON.parse(raw);
+       const {date,id,checked,previous}=entry;
+       if(entry.day!==day||date<day){
+         progressWarning='前日分あり・自動送信停止（タップで確認）';
+         continue;
+       }
+       if(!byDay.has(date))byDay.set(date,await meetingConnection.request('load',{date,scope:'progress'}));
+       const latest=byDay.get(date);
+       const assignment=latest.assignments?.[id],label=latest.labels?.[id];
+       const signature=await digestProgress([meetingConnection.registration()?.session,entry,assignment,label]);
+       if(completionWrites||busy||owner!==meetingConnection.identity()||day!==meetingConnection.today())return;
+       if(localStorage.getItem(key)!==raw)continue;
+       if(signature!==proof||typeof latest.completion?.[id]!=='boolean'){
+         progressWarning='担当・ログイン変更あり。進捗を確認してください';continue;
+       }
+       if(latest.completion[id]!==checked){
+         if(latest.completion[id]!==previous)continue;
+         const task=completionTail.then(()=>{
+           if(localStorage.getItem(key)!==raw)return {};
+           return request('completion',{date,id,checked},{previous,assignment,label,owner,day,created:0});
+         });
+         completionTail=task.catch(()=>{});
+         const result=await task;
+         if(result.checked!==checked)continue;
+       }
+       if(localStorage.getItem(key)!==raw)continue;
+       uncertain.delete(date+':'+id);
+       if(state.date===date && state.view==='view' && !completionWrites){
+         const status=main.querySelector('#aw-completion-status');
+         if(status&&!uncertain.size)status.textContent='保存済';
+         for(const input of main.querySelectorAll('[data-completion]'))if(input.dataset.completion===id)input.removeAttribute('aria-invalid');
+       }
+       clearProgress({key,raw});
+       nextProgressAt=0;
+       scheduleProgressRead();
+       if(!document.querySelector('.mh-home').hidden)root.dispatchEvent(new Event('mh-update-home',{bubbles:true}));
+     }
+     if(!progressKeys().length)progressWarning='';
+   }catch(e){progressWarning=e.network?'進捗 再接続中':'進捗の保存を確認してください';}
+   finally{syncing=false;showSync();}
+ }
+ window.addEventListener('mh-reconnected',recoverProgress);
+ window.setInterval(recoverProgress,15000);
+ setTimeout(recoverProgress,1500);
+
  window.addEventListener('beforeunload',event=>{
   if(completionWrites||busy&&main.querySelector('[data-action="save"],[data-action="save-attendance"]')){
    event.preventDefault();event.returnValue='';
@@ -1066,11 +1174,24 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   try {
    const expected={previous,owner:meetingConnection.identity(),day:meetingConnection.today(),
      assignment:current.draft[id],label:current.labels[id],created:Date.now()};
+   const staged=stageProgress(current.date,id,checked,expected).catch(()=>{
+     progressWarning='端末保存不可・保存完了まで閉じないでください';showSync();return null;
+   });
    const work=completionTail.then(async()=>{
     if(expected.day!==meetingConnection.today()||!expected.owner||expected.owner!==meetingConnection.identity())
       throw Error('日付またはログイン状態が変わりました。');
     try{
-      return await request('completion',{date:current.date,id,checked},expected);
+      const record=await staged;
+      try{
+        if(record && window.navigator?.onLine===false)throw Object.assign(Error('未送信'),{network:true});
+        const receipt=await request('completion',{date:current.date,id,checked},expected);
+        if(receipt.checked!==checked)throw Error('完了状態を確認してください。');
+        if(record)clearProgress(record);
+        return receipt;
+      }catch(error){
+        if(record && !error.network)clearProgress(record);
+        throw error;
+      }
     }finally{
       progressCache.delete(current.date);
       progressRequests.delete(current.date);
@@ -1134,6 +1255,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   try {
     const result=await request('load',{date:current.date,scope:'progress'});
     if(!isProgressVisible()||current!==state||state.view!=='view'||busy||completionWrites||overviewUI?.isEditing()||version!==completionVersion)return;
+    markProgressRead(current.date);
     const note=main.querySelector('#aw-completion-status');
     if(note?.dataset.readError){note.textContent='';delete note.dataset.readError;}
     for(const key of uncertain){
@@ -1639,7 +1761,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   canResumeProgress:()=>completionWrites>0 && currentEntry==='view' && state.view==='view',
   setProgressScreenActive(active){
    if(progressScreenActive===active)return;
-   progressScreenActive=active;
+   progressScreenActive=active;showSync();
    if(!active)nextProgressAt=0;
    scheduleProgressRead();
   },
@@ -1695,6 +1817,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
    if(note)note.text=result.text;
    return result;
   },
+  showSync,
   async refreshHome(){
    const date=meetingConnection.today();
    if(homeRequest?.date===date)return homeRequest.promise;
@@ -1705,7 +1828,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
     const [data]=await Promise.all([request("load",{date,scope:"progress",reuse:true}),loadBusinessSchedule()]);
 
     if(date!==meetingConnection.today()||homeRequest!==work)return;
-    homeRecord={date,data};
+    homeRecord={date,data};markProgressRead(date);
     homeError='';
     } catch(error) {
     if(homeRequest!==work)return;
@@ -2052,7 +2175,7 @@ function createRoomInspection(root, openInspection) {
   roomBack.addEventListener('click', () => closePhoneRoomDetail(true));
   appFrame.addEventListener('phone-layout-change', () => closePhoneRoomDetail());
   function canPollInspection() {
-    return ready && !document.hidden && !roomScreen.hidden && !inspectionPanel.hidden &&
+    return ready && !document.hidden && !roomScreen.hidden &&
       !busy && !pendingLoad && !pendingChecks.size && !inspectionWrites && !root.querySelector('dialog[open]');
   }
 
@@ -2084,7 +2207,10 @@ function createRoomInspection(root, openInspection) {
         else applySnapshot(snapshot);
       }
       lastRoomRead = Date.now();
-      if (offline || pollError && syncText.textContent === pollError) {
+      savedLabel='';
+      mapTime.textContent=mapClock.format(new Date())+' 取得';
+      mapError.textContent='';
+      if (offline || !pollError || syncText.textContent === pollError) {
         connectionRestored();
         updateSaveStatus();
       }
@@ -2092,7 +2218,7 @@ function createRoomInspection(root, openInspection) {
     } catch (error) {
       if (generation === writeGeneration && canPollInspection() && !syncText.textContent.includes('保存未確認')) {
         pollError = error?.message || '客室データを更新できませんでした。次の自動更新で再試行します。';
-        paintStatus(pollError,'error');
+        mapError.textContent=pollError; paintStatus(pollError,'error');
         if (connectionError(error)) scheduleRead();
       }
     } finally {
@@ -2190,15 +2316,42 @@ function createRoomInspection(root, openInspection) {
           if (job.id !== id || journalWrites.has(id) || failedEdits.has(id) || !localStorage.getItem(id)) continue;
           const room = allRooms.find(r=>r.number===job.edit.room);
           if (!room || date!==job.edit.date) { showFailure(job,job.edit.date+' 分は本日の台帳に反映していません。',true);continue; }
-          if (compareJob(job,room,date)==='saved') { forget(job); continue; }
           recover.push({job,room});
         } catch { /* A different login cannot recover these edits. */ }
       }
+      // Resolve changes in input order BEFORE comparing them to the ledger.
+      for(const room of new Set(recover.map(x=>x.room))){
+        const batch=recover.filter(x=>x.room===room);
+        if(batch.length<2)continue;
+        const first=batch[0].job;
+        if(!first.source || !batch.every(({job:j})=>j.source===first.source && j.stay===first.stay &&
+            j.edit.field==='inspection' && !j.edit.post)){
+          for(const item of batch)item.ambiguous=true;
+          continue;
+        }
+        batch.sort((a,b)=>a.job.order-b.job.order);
+        const changes=new Map();
+        for(const {job} of batch) for(const c of job.edit.checks){
+          const old=changes.get(c.index);
+          changes.set(c.index,{...c,previous:old?.previous??c.previous});
+        }
+        const last=batch.at(-1).job;
+        last.edit.checks=[...changes.values()];
+        // Keep all originals until the consolidated record is durable.
+        remember(last);
+        await journalWrites.get(last.id);
+        if(backupWarning){for(const item of batch)item.ambiguous=true;continue;}
+        for(const item of batch.slice(0,-1)){
+          forget(item.job);
+          recover.splice(recover.indexOf(item),1);
+        }
+      }
       const busyBeforeRecovery=inspectionWrites||pendingFields.size||pendingChecks.size;
-      for(const {job,room} of recover){
+      for(const {job,room,ambiguous} of recover){
         const e=job.edit;
         if(!localStorage.getItem(job.id))continue;
-        const ok=e.field==='inspection'&&!e.post&&e.checks.length&&e.checks.every(c=>c.value===true && c.previous===false)
+        if(!ambiguous && compareJob(job,room,date)==='saved'){forget(job);continue;}
+        const ok=!ambiguous && e.field==='inspection'&&!e.post&&e.checks.length&&e.checks.every(c=>room.checks[c.index]===c.value || (c.value===true && c.previous===false))
           &&room.guestName&&!room.post&&compareJob(job,room,date)==='safe'
           &&!busyBeforeRecovery
           &&recover.filter(item=>item.room===room).length===1;
@@ -2216,8 +2369,10 @@ function createRoomInspection(root, openInspection) {
       }
     } catch { backupWarning = true; }
   }
+  const editSource=crypto.randomUUID();
+  let editOrder=0;
   function newJob(room,field) {
-    return {id:journalPrefix+Array.from(crypto.getRandomValues(new Uint8Array(16))).join('-'),stay:roomIdentity(room),
+    return {order:++editOrder,source:editSource,id:journalPrefix+Array.from(crypto.getRandomValues(new Uint8Array(16))).join('-'),stay:roomIdentity(room),
       edit:{room:room.number,field,date,version}};
   }
   function compareJob(job,room,day) {
@@ -2341,7 +2496,7 @@ const panes=root.querySelector('.msd-panes');
     const draftCount=quick.count();
     const info=quick.active()?(offline?'再接続中':'台帳を確認中')+' ｜ '+(draftCount?'端末に保存・未送信 '+draftCount+'項目':'点検チェックを入力できます'):
       waitingDay?(offline?'再接続中・本日の客室情報を待っています':'本日の客室情報を準備しています…'):
-      offline?'再接続中':pending?'保存中':savedLabel;
+      offline?'再接続中':pending?'保存中':savedLabel || (lastRoomRead?'同期 '+mapClock.format(new Date(lastRoomRead)):'');
     paintStatus([info,pending?(offline?'未送信 ':'残り ')+pending+'件':'',error,warning].filter(Boolean).join(' ｜ '),
       error||warning?'error':offline||waitingDay?'waiting':pending?'pending':'saved');
   }
@@ -3158,17 +3313,22 @@ const panes=root.querySelector('.msd-panes');
     void refreshHomeRooms();
     if(event.detail.wake && !hub.querySelector('dialog[open]')) void refreshMeetingHome();
   });
-  let homeRoomDate,homeRoomRequest=0;
+  let homeRoomDate,lastCountDay,homeRoomRequest=0;
+  window.setInterval(()=>{
+    if(document.hidden||homePage.hidden||hub.querySelector('dialog[open]')||serviceWorkflow.isBusy())return;
+    if(!roomInspection.hasPending())void refreshHomeRooms();
+    if(meetingConnection.registration())void refreshMeetingHome();
+  },30000);
   async function refreshHomeRooms() {
     const today = meetingConnection.today();
     homeRoomDate = today;
     const seq=++homeRoomRequest;
     const count = hub.querySelector('[data-home-pending-count]');
     const list = hub.querySelector('[data-home-pending]');
-    count.textContent = '確認中';
-    list.replaceChildren();
+    if(!count.textContent || today!==lastCountDay){count.textContent='確認中';list.replaceChildren();}
     const pending = await roomInspection.loadPendingPost(today);
     if (homeRoomRequest!==seq || homePage.hidden || today !== meetingConnection.today()) return;
+    lastCountDay=today;
     count.textContent = pending === null ? roomInspection.syncStatus() : `${pending.length}室`;
     list.replaceChildren(...(pending ?? []).map(number => {
       const item = document.createElement('li');
@@ -3474,6 +3634,7 @@ const panes=root.querySelector('.msd-panes');
     if (opensRooms) roomInspection.showPage(name === 'map' ? 'map' : 'inspection');
     if (opensService) serviceWorkflow.open(name === 'progress' ? 'view' : name, shortcut, requestedDate, requestedIntent);
     serviceWorkflow.setProgressScreenActive(name === 'progress');
+    serviceWorkflow.showSync();
     if (name === 'home') {
       hub.querySelector('[data-home-remaining]').open = false;
       renderHome();
