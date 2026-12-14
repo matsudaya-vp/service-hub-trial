@@ -1,3 +1,81 @@
+// Foreground operations keep their own consistency checks. Only transport failures are retriable.
+const hubNetwork = (() => {
+  const activeReads = new Set(), waiting = new Set();
+  let foreground = 0, writes = 0, quietUntil = 0, lastWake = 0;
+  let warned = 0;
+  const notice = document.createElement('div');
+  notice.setAttribute('role','status');
+  notice.hidden = true;
+  notice.style.cssText = 'position:fixed;top:6px;left:50%;transform:translateX(-50%);z-index:9999;background:#fff2cd;color:#613500;max-width:92vw;border:1px solid #c28a29;padding:6px 12px;border-radius:6px;font:600 14px sans-serif;pointer-events:none';
+  document.body.append(notice);
+  function warning(delta) {
+    warned += delta;
+    notice.hidden = !warned;
+    notice.textContent = warned ? '保存を確認中です。再接続するまで画面を閉じないでください。' : '';
+  }
+  function pause(ms) {
+    return new Promise(resolve=>{
+      const timer = setTimeout(done,ms);
+      function done(){ clearTimeout(timer); waiting.delete(done); resolve(); }
+      waiting.add(done);
+    });
+  }
+  function wake(force=false) {
+    if(document.hidden)return;
+    const now=Date.now();
+    if(!force && now-lastWake<1000)return;
+    lastWake=now;
+    quietUntil=now+3500;
+    for(const item of activeReads) if(now-item.start>=12000)item.controller.abort();
+    for(const done of [...waiting])done();
+    window.dispatchEvent(new Event('mh-reconnected'));
+  }
+  window.addEventListener('offline',()=>{
+    quietUntil=Date.now()+5000;
+    for(const item of activeReads)item.controller.abort();
+  });
+  window.addEventListener('online',()=>wake(true));
+  document.addEventListener('visibilitychange',()=>{ if(document.hidden)lastWake=0;else wake(); });
+  window.addEventListener('pageshow',e=>{if(e.persisted)wake();});
+  document.addEventListener('resume',()=>wake());
+  const fault = () => Object.assign(new Error('通信が不安定です。再接続後にもう一度お試しください。'),{network:true});
+  async function json(url,options,read,timeout,onHeaders,background=false) {
+    const item={controller:new AbortController(),start:Date.now()};
+    if(read)activeReads.add(item);
+    if(!background)foreground++;
+    const timer=setTimeout(()=>item.controller.abort(),timeout);
+    try {
+      const response=await fetch(url,{...options,signal:item.controller.signal});
+      onHeaders?.();
+      if(response.ok===false) {
+        if([408,425,429].includes(response.status)||response.status>=500)throw fault();
+        throw Error('接続先を確認してください（HTTP '+response.status+'）。');
+      }
+      const reply=await response.json();
+      if(typeof reply?.ok!=='boolean')throw fault();
+      return reply;
+    }catch(e){
+      if(e.network || e instanceof TypeError || e instanceof SyntaxError || ['AbortError','TimeoutError'].includes(e.name)){
+        quietUntil=Date.now()+5000;
+        throw fault();
+      }
+      throw e;
+    }finally{
+      clearTimeout(timer);
+      activeReads.delete(item);
+      if(!background)foreground--;
+    }
+  }
+  function available() {
+    return !document.hidden && !writes && !foreground && Date.now()>=quietUntil;
+  }
+  async function writing(work){
+    writes++;
+    try{return await work();}finally{writes--;quietUntil=Date.now()+1500;}
+  }
+  return {json,pause,warning,writing,available};
+})();
+
 const pagesConnection = (() => {
   const api = 'https://script.google.com/macros/s/AKfycbwOqDZPplQZyrRVHhJEohcQK3MwZC9UJndsMUHNQstGUD4VLJUM9PobHQmufc62Ycsf5A/exec?hubApi=1';
   const authUrl = 'https://script.google.com/macros/s/AKfycbwqC986zCD0MRy6izxeNr2zl03Ds5YDGDk9Rq283LaHIMw3SqN4tklOcuVOwgXk3nAZoQ/exec';
@@ -17,14 +95,15 @@ const pagesConnection = (() => {
   }
   async function send(action, payload = {}, onTiming) {
     const started = onTiming ? performance.now() : 0;
-    const result = await fetch(api, {
-      method: 'POST', credentials: 'omit', cache: 'no-store', redirect: 'follow',
-      signal:AbortSignal.timeout(action==='load'?20000:30000),
-      headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
-      body: JSON.stringify({ action, ...payload })
-    });
-    const receivedHeaders = onTiming ? performance.now() : 0;
-    const reply = await result.json();
+    let receivedHeaders;
+    const read=action==='load'||action==='shiftSchedule';
+    const reply=await hubNetwork.json(api,{
+      method:'POST',credentials:'omit',cache:'no-store',redirect:'follow',
+      headers:{'Content-Type':'text/plain;charset=UTF-8'},
+      body:JSON.stringify({action,...payload})
+    },read,action==='load'?20000:30000,()=>{if(onTiming)receivedHeaders=performance.now();},action==='shiftSchedule');
+    if(payload.session && (payload.session!==session || localStorage.getItem(sessionKey)!==session))
+      throw Error('接続情報が変わりました。画面を開き直してください。');
     if (onTiming) onTiming({ wait: receivedHeaders - started, body: performance.now() - receivedHeaders });
     if (!reply.ok) {
       if (reply.auth) {
@@ -97,7 +176,9 @@ const pagesConnection = (() => {
       await ready;
       if (!session) throw new Error('「セッティング」で「Googleで接続」を押してください。');
       try {
-        return await send(action, { session, edit }, onTiming);
+        if(localStorage.getItem(sessionKey)!==session)throw Error('接続情報が変わりました。画面を開き直してください。');
+        const sendNow=()=>send(action,{session,edit},onTiming);
+        return await (action==='save'?hubNetwork.writing(sendNow):sendNow());
       } catch (error) {
         if (error instanceof TypeError || error instanceof SyntaxError) {
           throw new Error('客室台帳に接続できませんでした。通信状況を確認してください。');
@@ -125,23 +206,109 @@ const meetingConnection = (() => {
       return typeof value?.session === 'string' && value.expires > Date.now() ? value : null;
     } catch { return null; }
   }
-  async function request(action, payload) {
-    const active = registration();
-    if (!active) throw new Error('担当割りアプリでGoogleログインしてください。');
-    const response = await fetch(api, {
+// Use a new key on sign-out or account switch, keeping it stable during server renewal.
+  let sessionToken, epoch = 0;
+  function identity() {
+    const next = registration()?.session;
+    if(next !== sessionToken){sessionToken=next;epoch++;}
+    return next ? epoch : null;
+  }
+  function guard(owner) {
+    if(!owner || identity()!==owner)throw Error('ログイン状態が変わりました。担当割りアプリでGoogleログインし、画面を開き直してください。');
+  }
+  async function once(action,payload,owner) {
+    guard(owner);
+    const active=registration();
+    const read=action==='load'||action==='schedule'||(action==='getDraftAttendance'&&!payload.refresh);
+    const reply=await hubNetwork.json(api,{
       method:'POST', credentials:'omit', cache:'no-store', referrerPolicy:'no-referrer',
-      body: JSON.stringify({action, payload, session:active.session}), signal:AbortSignal.timeout(30000)
-    });
-    if (!response.ok) throw new Error('ミーティングシートに接続できませんでした。');
-    const reply = await response.json();
-    if (registration()?.session === active.session) {
-      if (reply.code === 'SIGN_IN') localStorage.removeItem(registrationKey);
-      else if (reply.registration) localStorage.setItem(registrationKey, JSON.stringify(reply.registration));
+      body:JSON.stringify({action,payload,session:active.session})
+    },read,read?20000:30000);
+    guard(owner);
+    if(reply.code==='SIGN_IN' && active.session===sessionToken)localStorage.removeItem(registrationKey);
+    else if(reply.ok && reply.registration && active.session===sessionToken){
+      localStorage.setItem(registrationKey,JSON.stringify(reply.registration));
+      sessionToken=reply.registration.session;
     }
-    if (!reply.ok) throw new Error(reply.message || 'ミーティングシートの操作を完了できませんでした。');
+    if(!reply.ok)throw Error(reply.message||'ミーティングシートの操作を完了できませんでした。');
     return reply.data;
   }
-  return { today, registration, registrationKey, request, url };
+  const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+  function confirm(action,p,latest,expected) {
+    const conflict=()=>{throw Error('ほかの端末で内容が変わったため、上書きしていません。最新の内容を確認してください。');};
+    if(action==='completion'){
+      const value=latest.completion?.[p.id];
+      if(typeof value!=='boolean')conflict();
+      if(value===p.checked)return {checked:value};
+      if(!expected || value!==expected.previous || !same(latest.assignments?.[p.id],expected.assignment)
+         || latest.labels?.[p.id]!==expected.label)conflict();
+    }else if(action==='text'){
+      const value=p.id.startsWith('handover-')?latest.handover?.find(row=>row.id===p.id)?.text:latest.notes?.[p.id];
+      if(value===p.text)return {text:value};
+      if(value!==p.previous)conflict();
+    }else{
+      if(!latest.revision)conflict();
+      const unchanged=Object.keys(p.assignments).every(id=>{
+        const a=latest.assignments?.[id], b=p.assignments[id];
+        return a && a.main===b.main && a.sub===b.sub;
+      });
+      if(unchanged && same(latest.attendance,p.attendance) && same(latest.halfDay,p.halfDay))
+        return {revision:latest.revision};
+      if(latest.revision!==p.revision)conflict();
+    }
+    return null;
+  }
+  async function safeWrite(action,payload,owner,expected,day) {
+    let waiting=false, verify=!!expected && Date.now()-expected.created>3000, sent=0;
+    const started=Date.now();
+    function validate(){
+      guard(owner);
+      if(day!==today())throw Error('日付が変わりました。保存先の日付と内容を確認してください。');
+    }
+    try {
+      for(let attempt=0;;attempt++){
+        validate();
+        try{
+          if(verify){
+            // Always bypass cached or pending reads after a lost response.
+            const latest=await once('load',{date:payload.date,scope:action==='save'?'edit':'progress'},owner);
+            validate();
+            const saved=confirm(action,payload,latest,expected);
+            if(saved)return saved;
+            if(sent>=2)break;
+          }
+          sent++;
+          return await once(action,payload,owner);
+        }catch(e){
+          if(!e.network)throw e;
+          validate();
+          if(!waiting){waiting=true;hubNetwork.warning(1);}
+          verify=true;
+          if(action==='completion' ? Date.now()-started>120000 || attempt>=14 : Date.now()-started>12000 || attempt>=4)break;
+          await hubNetwork.pause([800,1600,3200,5600,10000,15000][Math.min(attempt,5)]);
+        }
+      }
+      throw Error('保存未確認です。通信が戻ったら内容を確認し、もう一度保存してください。');
+    }finally{if(waiting)hubNetwork.warning(-1);}
+  }
+  async function request(action,payload,expected){
+    const owner=expected?.owner??identity();
+    if(!owner)throw Error('担当割りアプリでGoogleログインしてください。');
+    if(['completion','save','text'].includes(action)){
+      return hubNetwork.writing(()=>safeWrite(action,payload,owner,expected,expected?.day??today()));
+    }
+    const retry=action==='load'||action==='schedule'||(action==='getDraftAttendance'&&!payload.refresh);
+    const start=Date.now();
+    for(let i=0;;i++){
+      try{return await once(action,payload,owner);}
+      catch(e){
+        if(!retry || !e.network || i>=2 || document.hidden || Date.now()-start>8000)throw e;
+        await hubNetwork.pause(i?1800:700);
+      }
+    }
+  }
+  return {today,registration,registrationKey,request,url,identity};
+
 })();
 
 const hubDemoToday = meetingConnection.today();
@@ -206,7 +373,7 @@ async function loadHubForecast() {
   renderHubForecast(document);
 }
 void loadHubForecast();
-window.setInterval(loadHubForecast, 15*60*1000);
+window.setInterval(()=>{if(hubNetwork.available())void loadHubForecast();},15*60*1000);
 
 function mountHubDateBand(header, title, date = hubDemoToday) {
   const band = document.getElementById('mh-date-band-template').content.firstElementChild.cloneNode(true);
@@ -594,7 +761,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   return Object.entries(assignments).flatMap(([id,value])=>['main','sub']
     .filter(role=>removed.has(value[role])).map(role=>({id,role,person:value[role]})));
  }
- async function request(action,payload){
+ async function request(action,payload,expected){
   session=Boolean(meetingConnection.registration());
   try {
    if(action==='save'||action==='save-attendance'){
@@ -629,13 +796,15 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
    editReads.delete(payload.date);
     progressCache.delete(payload.date);
     progressRequests.delete(payload.date);
+    homeRequest=undefined;
+    if(!document.hidden && !document.querySelector('.mh-home').hidden)root.dispatchEvent(new Event('mh-update-home',{bubbles:true}));
     persistDate(payload.date);
     return result;
    }
    const result=action==='load'&&payload.scope==='progress'
     ? await readProgress(payload.date,payload.reuse)
     : action==='load'&&payload.scope==='edit' ? await readEdit(payload.date)
-    : await meetingConnection.request(action,payload);
+    : await meetingConnection.request(action,payload,expected);
    if(['text','completion'].includes(action)){
    editReads.delete(payload.date);
     progressCache.delete(payload.date);
@@ -763,7 +932,14 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
     }
     scheduleProgressRead();
     return true;
-  }).catch(error=>{showError(error);scheduleProgressRead();});
+  }).catch(error=>{
+    showError(error);
+    if(error.network && intent==='view'){
+      const retry=main.querySelector('.aw-error');
+      if(retry)retry.dataset.retryProgress=date;
+    }
+    scheduleProgressRead();
+  });
  }
  async function loadAttendanceDraft(entry,refresh){
   const before=inputSnapshot();
@@ -870,6 +1046,11 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   const id=box.dataset.completion;
   const note=main.querySelector('#aw-completion-status');
   const previous=current.completion[id];
+  if(current.date<meetingConnection.today()){
+    box.checked=previous;
+    note.textContent='日付が変わりました。最新の一覧を確認してください。';
+    nextProgressAt=0;scheduleProgressRead();return;
+  }
   box.disabled=true;
   completionWrites++;
   const ui=overviewUI;
@@ -881,15 +1062,19 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   current.completion[id]=checked;
   item.classList.toggle('aw-completion-done',checked);
   main.querySelector('#aw-completion-count').textContent=completionCount();
+  delete note.dataset.readError;
   note.textContent='保存中… '+completionWrites+'件';
   try {
+   const expected={previous,owner:meetingConnection.identity(),day:meetingConnection.today(),
+     assignment:current.draft[id],label:current.labels[id],created:Date.now()};
    const work=completionTail.then(async()=>{
-    try{return await request('completion',{date:current.date,id,checked});}
-    catch(error){
-     progressCache.delete(current.date);progressRequests.delete(current.date);
-     const fresh=await readProgress(current.date,false);
-     if(fresh.completion?.[id]!==checked)throw error;
-     return {checked};
+    if(expected.day!==meetingConnection.today()||!expected.owner||expected.owner!==meetingConnection.identity())
+      throw Error('日付またはログイン状態が変わりました。');
+    try{
+      return await request('completion',{date:current.date,id,checked},expected);
+    }finally{
+      progressCache.delete(current.date);
+      progressRequests.delete(current.date);
     }
    });
    completionTail=work.catch(()=>{});
@@ -905,6 +1090,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   }catch(error){
    current.completion[id]=previous;
    uncertain.add(token);
+   nextProgressAt=0;
    if(current!==state||!box.isConnected)return;
    item.classList.toggle('aw-completion-done',previous);
    main.querySelector('#aw-completion-count').textContent=completionCount();
@@ -919,7 +1105,11 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
      [...uncertain].some(k=>k.startsWith(current.date+':'))?'保存未確認・再確認してください':'保存済';
     if(!completionWrites)ui?.element.querySelectorAll('[data-overview-day],[data-overview-action],[data-overview-edit-text]').forEach(el=>el.disabled=false);
    }
-   if(!completionWrites)root.dispatchEvent(new Event('assignment-idle',{bubbles:true}));
+   if(!completionWrites){
+     homeRequest=undefined;
+     root.dispatchEvent(new Event('assignment-idle',{bubbles:true}));
+     if(!document.hidden && !document.querySelector('.mh-home').hidden)root.dispatchEvent(new Event('mh-update-home',{bubbles:true}));
+   }
     scheduleProgressRead();
   }
  }
@@ -945,6 +1135,16 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   try {
     const result=await request('load',{date:current.date,scope:'progress'});
     if(!isProgressVisible()||current!==state||state.view!=='view'||busy||completionWrites||overviewUI?.isEditing()||version!==completionVersion)return;
+    const note=main.querySelector('#aw-completion-status');
+    if(note?.dataset.readError){note.textContent='';delete note.dataset.readError;}
+    for(const key of uncertain){
+      if(key.startsWith(current.date+':')){
+        const id=key.slice(current.date.length+1);
+        if(note)note.textContent='保存未確認・最新のチェックを確認してください';
+        const input=main.querySelector('[data-completion="'+id+'"]');
+        if(input)input.setAttribute('aria-invalid','true');
+      }
+    }
     const completion=Object.fromEntries(Object.entries(result.completion??{}).filter(([id])=>tasks.some(task=>task.id===id)));
     if(JSON.stringify([result.labels,result.assignments,completion,result.attendance,result.notes,result.handover])===
        JSON.stringify([current.labels,current.draft,current.completion,current.attendance,current.notes,current.handover]))return;
@@ -973,7 +1173,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   }catch(error){
     if(isProgressVisible()&&current===state&&state.view==='view'&&version===completionVersion){
       const note=main.querySelector('#aw-completion-status');
-      if(note)note.textContent=error.message||'最新の一覧を取得できませんでした。';
+      if(note){note.dataset.readError='1';note.textContent=error.network?'再接続中…':error.message||'最新の一覧を取得できませんでした。';}
     }
   }finally{
     refreshingList=false;
@@ -1416,6 +1616,16 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   }));
  }
  let currentEntry='';
+ window.addEventListener('mh-reconnected',()=>{
+   for(const [date,entry] of editReads)if(entry.at!==undefined)editReads.delete(date);
+   for(const cached of progressCache.values())cached.at=0;
+   if(scheduleRead?.loadedAt)scheduleRead=undefined;
+   if(busy || completionWrites || root.closest('[data-screen]').hidden)return;
+   const retry=main.querySelector('[data-retry-progress]');
+   if(retry && isProgressVisible()){void connect(retry.dataset.retryProgress,'view');return;}
+   if(state.view==='view'){nextProgressAt=0;scheduleProgressRead();}
+   else if(state.view==='start')render();
+ });
  document.addEventListener('visibilitychange',()=>{
   if(document.hidden)nextProgressAt=0;
   scheduleProgressRead();
@@ -1427,6 +1637,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
  root.demoWorkflow={
   draftsReady,
   isBusy:()=>busy||completionWrites>0,
+  canResumeProgress:()=>completionWrites>0 && currentEntry==='view' && state.view==='view',
   setProgressScreenActive(active){
    if(progressScreenActive===active)return;
    progressScreenActive=active;
@@ -1434,7 +1645,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
    scheduleProgressRead();
   },
   open(intent,shortcut,requestedDate,requestedIntent){
-   if(busy)return;
+   if(busy||completionWrites)return;
    today=meetingConnection.today();
    if(intent==='view'){
     if(currentEntry==='view'&&state.view==='view'&&state.date===(requestedDate||today)){
@@ -1480,6 +1691,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   async saveHomeHandover(id,text,previous,date){
    if(homeRecord?.date!==date||date!==meetingConnection.today()) throw new Error('本日の申し送りを読み直してください。');
    const result=await request('text',{date,id,text,previous});
+   homeRequest=undefined;
    const note=homeRecord?.date===date&&homeRecord.data.handover.find(note=>note.id===id);
    if(note)note.text=result.text;
    return result;
@@ -1499,7 +1711,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
     } catch(error) {
     if(homeRequest!==work)return;
     if(!session)homeRecord=undefined;
-    homeError=error.message || 'ミーティングシートを読み込めませんでした。';
+    homeError=error.network?'再接続中です。出勤者と進捗は未更新です。':error.message || 'ミーティングシートを読み込めませんでした。';
     } finally {
      if(homeRequest===work)homeRequest=undefined;
     }
@@ -1797,6 +2009,7 @@ function createRoomInspection(root, openInspection) {
       mapError.textContent = '';
       return true;
     }).catch(error => {
+      if(generation!==writeGeneration)return false;
       const message = error?.message || '客室データを取得できませんでした。';
       syncText.textContent = message;
       mapError.textContent = message;
@@ -1886,7 +2099,7 @@ function createRoomInspection(root, openInspection) {
   let resumeNeeded = false;
   let reconnectTimer, readFailures=0, wakeWriter, offline=false;
   const backoff=n=>[1000,2000,4000,8000,15000,30000][Math.min(n,5)];
-  const connectionError=e=>!e?.accessDenied && (/通信状況/.test(e?.message) ||
+  const connectionError=e=>!e?.accessDenied && (e?.network || /通信状況/.test(e?.message) ||
     ['TimeoutError','AbortError'].includes(e?.name));
   function connectionRestored() {
     clearTimeout(reconnectTimer);
@@ -1904,6 +2117,7 @@ function createRoomInspection(root, openInspection) {
     reconnectTimer=setTimeout(()=>{
       reconnectTimer=undefined;
       if (document.hidden) return;
+      if (roomScreen.hidden && document.querySelector('.mh-home')?.hidden) return;
       if (inspectionWrites || pendingChecks.size || pendingLoad || polling || root.querySelector('dialog[open]')) {
         scheduleRead(); return;
       }
@@ -2031,14 +2245,15 @@ function createRoomInspection(root, openInspection) {
   async function persistJob(job,recheck) {
     const e=job.edit;
     const room=allRooms.find(r=>r.number===e.room);
-    let verify=recheck || resumeNeeded || pendingLoad || Date.now()-lastRoomRead>=30000 ||
+    let verify=offline || recheck || resumeNeeded || pendingLoad || Date.now()-lastRoomRead>=30000 ||
       compareJob(job,room,date)==='saved';
     if (pendingLoad) await pendingLoad;
+    if(verify && !roomScreen.hidden)resumeNeeded=false;
     let attempt=0, networkFailures=0;
     for (;;) {
       try {
         if (verify) {
-          const latest=await run('loadServiceHubTrial');
+          const latest=await readRoomSnapshot();
           connectionRestored();
           applySnapshot(latest);
           updateSaveStatus();
@@ -2138,6 +2353,7 @@ function createRoomInspection(root, openInspection) {
         const key=room.number+':'+change.index;
         if (pendingChecks.get(key)===change) pendingChecks.delete(key);
       }
+      syncAfterWake();
       if (edit.post) { showFloor(activeFloor,selected.number); renderMap(); }
       if (selected===room) {
         details.querySelector('[data-field="post"]').disabled=!canSelectPost(room);
@@ -2162,6 +2378,7 @@ function createRoomInspection(root, openInspection) {
       if (edits.get(field)!==job.edit) return;
       edits.delete(field);
       if (!edits.size) pendingFields.delete(room.number);
+      syncAfterWake();
       showFloor(activeFloor,selected.number);
       renderMap();
     });
@@ -2169,7 +2386,7 @@ function createRoomInspection(root, openInspection) {
   function syncAfterWake() {
     if (document.hidden || !resumeNeeded || roomScreen.hidden || busy || inspectionWrites ||
         pendingChecks.size || root.querySelector('dialog[open]')) return;
-    if (polling || pendingLoad) return;
+    if (polling || pendingLoad || pendingFields.size) return;
     resumeNeeded=false;
     void refreshMap();
   }
@@ -2198,6 +2415,7 @@ function createRoomInspection(root, openInspection) {
   function notifyHome(wake=false) {
     if(roomScreen.hidden && !document.hidden) window.dispatchEvent(new CustomEvent('mh-room-sync',{detail:{wake}}));
   }
+  document.addEventListener('resume',markWake);
   window.addEventListener('pageshow',e=>{ if (e.persisted) markWake(); });
   window.addEventListener('focus',()=>{ if (Date.now()-lastRoomRead>=15000) markWake(); });
   for (const dialog of [picker,noteEditor]) dialog.addEventListener('close',syncAfterWake);
@@ -2230,7 +2448,7 @@ function createRoomInspection(root, openInspection) {
       const pending = pendingChecks.get(room.number + ':' + input.dataset.check);
       if (pending) input.checked = pending.value;
     }
-    details.querySelector('[data-room-note-text]').textContent = room.note || '—';
+    details.querySelector('[data-room-note-text]').textContent = displayedRoom(room).note || '—';
     window.lucide?.createIcons({ attrs: { width: 16, height: 16, 'stroke-width': 1.5 } });
     if (roomChanged) details.scrollTop = 0;
   }
@@ -2304,7 +2522,7 @@ function createRoomInspection(root, openInspection) {
     if (event.target.closest('[data-note-edit]')) {
       noteEditor.querySelector('[data-room-note-error]').textContent = '';
       noteEditor.querySelector('h3').textContent = selected.number + '号室の備考';
-      noteInput.value = selected.note || '';
+      noteInput.value = displayedRoom(selected).note || '';
       noteEditor.showModal();
       return;
     }
@@ -2313,7 +2531,7 @@ function createRoomInspection(root, openInspection) {
     editingField = button.dataset.field;
     const field = fields[editingField];
     pickerTitle.textContent = `${selected.number}号室の${field.name}`;
-    const selectedValue = selected[editingField] || '';
+    const selectedValue = displayedRoom(selected)[editingField] || '';
     choices.innerHTML = ['', ...field.choices].map(value =>
       `<button type="button" data-option="${safe(value)}" aria-pressed="${value === selectedValue}">${safe(value || '登録なし')}</button>`
     ).join('');
@@ -2343,6 +2561,7 @@ function createRoomInspection(root, openInspection) {
       administratorView = enabled;
       selectRoom(selected);
     },
+    hasPending(){return offline||inspectionWrites||pendingChecks.size||pendingLoad||polling;},
     syncStatus(){return offline ? '再接続中' : inspectionWrites || pendingChecks.size ? '保存中' : '取得できません';},
     async loadPendingPost(today) {
       if (inspectionWrites || pendingChecks.size) return null;
@@ -2578,6 +2797,7 @@ function createRoomInspection(root, openInspection) {
     if(!homePage.hidden && !hub.querySelector('dialog[open]'))renderHome();
   }
 
+  hub.addEventListener('mh-update-home',()=>void refreshMeetingHome());
   let homeRenderKey;
   function renderHome() {
     const data = serviceWorkflow.homeData();
@@ -2641,16 +2861,17 @@ function createRoomInspection(root, openInspection) {
     if(event.detail.wake && !hub.querySelector('dialog[open]')) void refreshMeetingHome();
     void refreshHomeRooms();
   });
-  let homeRoomDate;
+  let homeRoomDate,homeRoomRequest=0;
   async function refreshHomeRooms() {
     const today = meetingConnection.today();
     homeRoomDate = today;
+    const seq=++homeRoomRequest;
     const count = hub.querySelector('[data-home-pending-count]');
     const list = hub.querySelector('[data-home-pending]');
     count.textContent = '確認中';
     list.replaceChildren();
     const pending = await roomInspection.loadPendingPost(today);
-    if (homePage.hidden || today !== meetingConnection.today()) return;
+    if (homeRoomRequest!==seq || homePage.hidden || today !== meetingConnection.today()) return;
     count.textContent = pending === null ? roomInspection.syncStatus() : `${pending.length}室`;
     list.replaceChildren(...(pending ?? []).map(number => {
       const item = document.createElement('li');
@@ -2710,7 +2931,21 @@ function createRoomInspection(root, openInspection) {
     shiftPending.set(id,pending);
     return pending;
   }
+  let shiftRetry, retryShift, shiftFailures=0;
+  function retrySheet(error,retry){
+    if(!error.network||shiftScreen.hidden)return;
+    shiftStatus.textContent='再接続中です。'+(activeSheet!==null?'前回のシフトを表示しています。':'');
+    retryShift=retry;
+    clearTimeout(shiftRetry);
+    shiftRetry=setTimeout(()=>{
+      if(!document.hidden && !shiftScreen.hidden)retry();
+    },[1800,4000,8000,15000,30000][Math.min(shiftFailures++,4)]);
+  }
+  window.addEventListener('mh-reconnected',()=>{
+    if(retryShift && !shiftScreen.hidden){clearTimeout(shiftRetry);retryShift();}
+  });
   async function loadShiftSchedule(id,force=false){
+    clearTimeout(shiftRetry);retryShift=null;
     const request=++shiftRequest;
     rememberShiftPosition();
     const cached=shiftCache.get(id);
@@ -2730,7 +2965,7 @@ function createRoomInspection(root, openInspection) {
       const snapshot=await fetchShiftSnapshot(id);
       if(request!==shiftRequest||shiftScreen.hidden)return;
       rememberShiftPosition();
-      showShiftSnapshot(snapshot);
+      shiftFailures=0;showShiftSnapshot(snapshot);
     } catch(error){
       if(error.accessDenied){
         shiftCache.clear();
@@ -2740,7 +2975,10 @@ function createRoomInspection(root, openInspection) {
         shiftTabs.replaceChildren();
         shiftTabsKey=null;
       }
-      if(request===shiftRequest)shiftStatus.textContent=error.message;
+      if(request===shiftRequest){
+        shiftStatus.textContent=error.message;
+        retrySheet(error,()=>loadShiftSchedule(id,true));
+      }
     } finally {
       if(request===shiftRequest)shiftUpdate.disabled=activeSheet===null;
     }
@@ -2759,10 +2997,11 @@ function createRoomInspection(root, openInspection) {
       Date.now()-snapshot.checkedAt<shiftFreshMs);
   }
   async function openShiftMenu(){
+    clearTimeout(shiftRetry);retryShift=null;
     if(!shiftMonths.length){
       shiftStatus.textContent='シフト表を読み込んでいます…';
       try{await fetchShiftSnapshot(null);}
-      catch(error){shiftStatus.textContent=error.message;return;}
+      catch(error){shiftStatus.textContent=error.message;retrySheet(error,openShiftMenu);return;}
     }
     if(shiftScreen.hidden)return;
     const mode=hub.dataset.staffMode||'service';
@@ -2771,24 +3010,25 @@ function createRoomInspection(root, openInspection) {
     void loadShiftSchedule(id);
   }
   async function warmShiftCache(){
-    if(warmingShifts||document.hidden||navigator.connection?.saveData||!await pagesConnection.isConnected())return;
+    if(warmingShifts||!hubNetwork.available()||serviceWorkflow.isBusy()||roomInspection.hasPending()||navigator.connection?.saveData||!await pagesConnection.isConnected())return;
     if(warmingShifts)return;
     warmingShifts=true;
     try{
       if(!shiftMonths.length)await fetchShiftSnapshot(null);
       const ids=new Set([defaultShiftId(),shiftMonths.find(item=>item.name==='シフト')?.id,...shiftMonths.map(item=>item.id)]);
       for(const id of ids){
-        if(document.hidden)break;
+        if(!hubNetwork.available()||serviceWorkflow.isBusy()||roomInspection.hasPending())break;
         if(id==null||isShiftFresh(id,shiftCache.get(id)))continue;
         try{
           const snapshot=await fetchShiftSnapshot(id);
           if(!shiftScreen.hidden&&activeSheet===id)showShiftSnapshot(snapshot);
-        }catch(error){if(error.accessDenied)break;}
+        }catch(error){if(error.accessDenied||error.network)break;}
       }
     }catch{}finally{warmingShifts=false;}
   }
   shiftUpdate.addEventListener('click',()=>{if(activeSheet!==null)void loadShiftSchedule(activeSheet,true);});
-  document.addEventListener('visibilitychange',()=>{if(!document.hidden)void warmShiftCache();});
+  let warmTimer;
+  window.addEventListener('mh-reconnected',()=>{clearTimeout(warmTimer);warmTimer=setTimeout(warmShiftCache,6000);});
   window.setTimeout(warmShiftCache,2000);
   window.setInterval(warmShiftCache,60000);
   function showShiftSnapshot(snapshot){
@@ -2916,10 +3156,12 @@ function createRoomInspection(root, openInspection) {
     openScreen(...destination);
   });
   function openScreen(name, shortcut, requestedDate, requestedIntent) {
-    if (serviceWorkflow.isBusy()) {
+    if (serviceWorkflow.isBusy() && ['attendance','assign','progress'].includes(name) &&
+        !(name==='progress' && !requestedDate && serviceWorkflow.canResumeProgress())) {
       pendingScreen = [name, shortcut, requestedDate, requestedIntent];
       return false;
     }
+    pendingScreen=null;
     const opensService = name === 'attendance' || name === 'assign' || name === 'progress';
     const opensRooms = name === 'rooms' || name === 'map';
     const navButton = nav.find(button => button.dataset.go === name);
@@ -2930,6 +3172,7 @@ function createRoomInspection(root, openInspection) {
       phoneMenuButton.focus({preventScroll:true});
     }
     for (const screen of screens) screen.hidden = screen.dataset.screen !== (opensService ? 'service' : opensRooms ? 'rooms' : name);
+    clearTimeout(shiftRetry);
     if (name === 'shifts') void openShiftMenu();
     if (opensRooms) roomInspection.showPage(name === 'map' ? 'map' : 'inspection');
     if (opensService) serviceWorkflow.open(name === 'progress' ? 'view' : name, shortcut, requestedDate, requestedIntent);
@@ -2973,6 +3216,6 @@ function createRoomInspection(root, openInspection) {
     if(!document.hidden&&!homePage.hidden&&homeRoomDate!==meetingConnection.today()) void refreshHomeRooms();
     if(!document.hidden&&!homePage.hidden&&!hub.querySelector('dialog[open]')&&(
       homePage.querySelector('.mh-target-date').dateTime!==meetingConnection.today() ||
-      (!meetingNotice.hidden&&meetingConnection.registration()))) void refreshMeetingHome();
+      (serviceWorkflow.homeData().error&&meetingConnection.registration()))) void refreshMeetingHome();
   },15000);
 })();
