@@ -2117,18 +2117,25 @@ function createRoomInspection(root, openInspection) {
     resumeNeeded=false;
     void refreshMap();
   }
+  let lastWake = -Infinity;
   function markWake() {
+    if (document.hidden) return;
+    const now = Date.now();
+    // Chrome can deliver visibilitychange, focus and pageshow for one wake.
+    if (now >= lastWake && now-lastWake < 1200 && (pendingLoad || resumeNeeded || lastRoomRead >= lastWake)) return;
+    lastWake=now;
     lastRoomRead=0;
     resumeNeeded=true;
     syncAfterWake();
   }
   document.addEventListener('visibilitychange',()=>{
     if (document.hidden) {
+      lastWake=-Infinity;
       lastRoomRead=0;
       for (const {room} of inspectionBatches.values()) flushInspection(room);
     } else markWake();
   });
-  window.addEventListener('online',markWake);
+  window.addEventListener('online',()=>{ lastWake=-Infinity; markWake(); });
   window.addEventListener('pageshow',e=>{ if (e.persisted) markWake(); });
   window.addEventListener('focus',()=>{ if (Date.now()-lastRoomRead>=15000) markWake(); });
   for (const dialog of [picker,noteEditor]) dialog.addEventListener('close',syncAfterWake);
