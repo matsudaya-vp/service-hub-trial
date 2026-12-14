@@ -1814,6 +1814,7 @@ function createRoomInspection(root, openInspection) {
   }
 
   function roomRow(room, selectedRoom) {
+    if(quick.active())return quick.row(room.number,selectedRoom);
     const guest = guestDisplayName(room.guestName);
     const venue = String(room.venue ?? '').trim();
     const label = `${room.number}号室、${stateLabels[roomState(room)]}${room.early ? '、アーリー' : ''}${guest ? '、' + guest : ''}${room.guests ? '、人数 ' + room.guests : ''}、担当 ${room.assignee || '未登録'}${venue ? '、会場 ' + venue : ''}、事前点検 ${room.pre || '未登録'}、出発後確認 ${room.post || '未登録'}`;
@@ -1914,6 +1915,7 @@ function createRoomInspection(root, openInspection) {
 
   let lastMapMarkup;
   function renderMap() {
+    if (waitingDay) return;
     if (map.closest('[data-page-panel]').hidden || root.closest('[data-screen]').hidden) return;
     const markup = mapLayout.map((row, index) => `<div class="msd-map-line"><span class="msd-map-floor">${6 - index}階</span>${row.map(value => {
       if (!value) return '<span aria-hidden="true"></span>';
@@ -1965,12 +1967,15 @@ function createRoomInspection(root, openInspection) {
     ready = true;
     lastRoomRead = Date.now();
     void restoreDrafts();
+    const redraw=waitingDay;
     releaseDay();
+    if(quick.hasSession())for(const r of (redraw ? allRooms : changed))quick.rememberStay(date,r);
     for (const header of root.querySelectorAll('.mh-date-band')) {
       setHubDate(header.querySelector('.mh-target-date'), date);
       header.querySelector('.mh-weather')?.setAttribute('hidden', '');
     }
-    if (!selected) showFloor(activeFloor || '1', '105');
+    if (redraw && quick.hasSession()) { /* releaseDay rebuilt both panels */ }
+    else if (!selected) showFloor(activeFloor || '1', '105');
     else {
       for (const room of changed) {
         const button = list.querySelector('[data-room="' + room.number + '"]');
@@ -2011,7 +2016,10 @@ function createRoomInspection(root, openInspection) {
     }).catch(error => {
       if(generation!==writeGeneration)return false;
       const message = error?.message || '客室データを取得できませんでした。';
-      paintStatus(message,'error');
+      if(error?.accessDenied || !quick.hasSession()){
+        if(waitingDay){panes.hidden=true;panes.inert=true;}
+      }
+      paintStatus(message+(quick.count()?' ｜ 端末に未送信 '+quick.count()+'項目':''),'error');
       mapError.textContent = message;
       if (connectionError(error)) scheduleRead();
       return false;
@@ -2121,7 +2129,7 @@ function createRoomInspection(root, openInspection) {
     reconnectTimer=setTimeout(()=>{
       reconnectTimer=undefined;
       if (document.hidden) return;
-      if (roomScreen.hidden && document.querySelector('.mh-home')?.hidden) return;
+      if (!quick.count() && roomScreen.hidden && document.querySelector('.mh-home')?.hidden) return;
       if (inspectionWrites || pendingChecks.size || pendingLoad || polling || root.querySelector('dialog[open]')) {
         scheduleRead(); return;
       }
@@ -2167,6 +2175,7 @@ function createRoomInspection(root, openInspection) {
   }
   async function restoreDrafts() {
     if (restored) return;
+    const recover=[];
     restored = true;
     try {
       const key = await journalKey();
@@ -2180,10 +2189,30 @@ function createRoomInspection(root, openInspection) {
           const job = JSON.parse(new TextDecoder().decode(bytes));
           if (job.id !== id || journalWrites.has(id) || failedEdits.has(id) || !localStorage.getItem(id)) continue;
           const room = allRooms.find(r=>r.number===job.edit.room);
-          if (!room || date!==job.edit.date) { forget(job); continue; }
+          if (!room || date!==job.edit.date) { showFailure(job,job.edit.date+' 分は本日の台帳に反映していません。',true);continue; }
           if (compareJob(job,room,date)==='saved') { forget(job); continue; }
-          showFailure(job,'前回の未保存分です。内容を確認してください。');
+          recover.push({job,room});
         } catch { /* A different login cannot recover these edits. */ }
+      }
+      const busyBeforeRecovery=inspectionWrites||pendingFields.size||pendingChecks.size;
+      for(const {job,room} of recover){
+        const e=job.edit;
+        if(!localStorage.getItem(job.id))continue;
+        const ok=e.field==='inspection'&&!e.post&&e.checks.length&&e.checks.every(c=>c.value===true && c.previous===false)
+          &&room.guestName&&!room.post&&compareJob(job,room,date)==='safe'
+          &&!busyBeforeRecovery
+          &&recover.filter(item=>item.room===room).length===1;
+        if(!ok){showFailure(job,'前回の未保存分です。内容を確認してください。');continue;}
+        for(const check of e.checks)pendingChecks.set(e.room+':'+check.index,check);
+        if(selected===room&&!waitingDay)selectRoom(room);
+        submit(job,true).finally(()=>{
+          for(const c of e.checks){
+            const key=e.room+':'+c.index;
+            if(pendingChecks.get(key)===c)pendingChecks.delete(key);
+          }
+          if(selected===room&&!waitingDay)selectRoom(room);
+          syncAfterWake();
+        });
       }
     } catch { backupWarning = true; }
   }
@@ -2208,6 +2237,10 @@ function createRoomInspection(root, openInspection) {
   }
   function showFailure(job,message,stop=false) {
     const e=job.edit;
+    if(job.quick && stop){
+      job.quick.stopped=true;
+      try{localStorage.setItem(job.id,JSON.stringify(job.quick));}catch{backupWarning=true;}
+    }
     const row=document.createElement('div');
     row.style.cssText='padding:6px 10px;background:#fff1df;color:#812d0c';
     const summary=e.field==='inspection' ?
@@ -2220,7 +2253,7 @@ function createRoomInspection(root, openInspection) {
       b.onclick=action; row.append(b);
     };
     if (!stop) button('照合して再試行',()=>{
-      if (inspectionWrites || pendingChecks.size || pendingLoad) {
+      if (waitingDay || inspectionWrites || pendingChecks.size || pendingLoad) {
         syncText.textContent='同期完了後に再試行してください。'; return;
       }
       if (!window.confirm(e.room+'号室 '+summary+' を最新の台帳と照合し、未反映なら保存しますか？')) return;
@@ -2245,15 +2278,17 @@ const panes=root.querySelector('.msd-panes');
       saved:['#135336','#e5f4e9'],pending:['#174b82','#e7f1ff']}[kind];
     Object.assign(syncText.style,{color:fg,background:bg,padding:message?'5px 10px':'0'});
     syncText.dataset.state=kind;
-    if(waitingDay)mapError.textContent=message;
+    if(waitingDay)mapError.textContent=kind==='error'?message:'当日の全館情報を取得しています…';
   }
   function checkDay(){
     const today=roomToday();
     if(ready && date===today)return true;
     waitingDay=true;
     savedLabel='';
-    panes.hidden=true;
-    panes.inert=true;
+    ready=false;
+    const enabled=quick.begin();
+    panes.hidden=!enabled;
+    panes.inert=!enabled;
     map.hidden=true;
     map.inert=true;
     if(picker.open)picker.close();
@@ -2273,6 +2308,7 @@ const panes=root.querySelector('.msd-panes');
   // Capture even if a tap arrives before the browser's resume event.
   function guardTap(event){
     if(!event.target.closest('.msd-panes,.msd-map,.msd-picker')||checkDay())return;
+    if(quick.active() && panes.contains(event.target) && !event.target.closest('[data-check],[data-field],[data-note-edit],[data-arrival],[data-departure]'))return;
     event.preventDefault();
     event.stopImmediatePropagation();
     void refreshMap();
@@ -2285,8 +2321,13 @@ const panes=root.querySelector('.msd-panes');
     throw Object.assign(Error('当日の台帳に切り替え中です。'),{network:true});
   }
   function releaseDay(){
-    if(waitingDay)resumeNeeded=false;
+    const switching=waitingDay;
+    if(switching)resumeNeeded=false;
     waitingDay=false;
+    if(switching && quick.hasSession()){
+      quick.reconcile();
+      showFloor(activeFloor||'1',selected?.number);
+    }
     panes.inert=false;
     panes.hidden=false;
     map.hidden=false;
@@ -2296,15 +2337,17 @@ const panes=root.querySelector('.msd-panes');
     const pending=inspectionWrites+inspectionBatches.size;
     if(success && number && date===roomToday())savedLabel=number+'号室 保存済み '+mapClock.format(new Date());
     const error=failedEdits.size?'要確認 '+failedEdits.size+'件':'';
-    const warning=backupWarning&&pending?'端末に一時保存できません。画面を閉じないでください。':'';
-    const info=waitingDay?(offline?'再接続中・本日の客室情報を待っています':'本日の客室情報を準備しています…'):
+    const warning=waitingDay&&quick.error()?'端末保存を確認できません。':backupWarning&&pending?'端末に一時保存できません。画面を閉じないでください。':'';
+    const draftCount=quick.count();
+    const info=quick.active()?(offline?'再接続中':'台帳を確認中')+' ｜ '+(draftCount?'端末に保存・未送信 '+draftCount+'項目':'点検チェックを入力できます'):
+      waitingDay?(offline?'再接続中・本日の客室情報を待っています':'本日の客室情報を準備しています…'):
       offline?'再接続中':pending?'保存中':savedLabel;
     paintStatus([info,pending?(offline?'未送信 ':'残り ')+pending+'件':'',error,warning].filter(Boolean).join(' ｜ '),
       error||warning?'error':offline||waitingDay?'waiting':pending?'pending':'saved');
   }
 
   function transient(error) {
-    return !error?.accessDenied && (/客室データが更新|通信状況|客室データの処理に失敗/.test(error?.message) ||
+    return !error?.accessDenied && (error?.receipt || /客室データが更新|通信状況|客室データの処理に失敗/.test(error?.message) ||
       ['TimeoutError','AbortError'].includes(error?.name));
   }
   async function persistJob(job,recheck) {
@@ -2313,6 +2356,9 @@ const panes=root.querySelector('.msd-panes');
     let verify=offline || recheck || resumeNeeded || pendingLoad || Date.now()-lastRoomRead>=30000 ||
       compareJob(job,room,date)==='saved';
     if (pendingLoad) await pendingLoad;
+    if(job.quick && !await quick.pin(job,room)){
+      showFailure(job,'宿泊情報または端末の記録を確認できないため、送信していません。',true);return false;
+    }
     if(verify && !roomScreen.hidden)resumeNeeded=false;
     let attempt=0, networkFailures=0;
     for (;;) {
@@ -2328,6 +2374,10 @@ const panes=root.querySelector('.msd-panes');
           connectionRestored();
           updateSaveStatus();
         }
+        if(job.quick && (!await quick.pin(job,room)||roomToday()!==e.date)){
+          showFailure(job,'対象日または宿泊情報を照合できません。自動送信を中止しました。',true);
+          return false;
+        }
         const state=compareJob(job,room,date);
         if (state==='conflict') {
           showFailure(job,'日付・宿泊情報・入力内容が変わったため、上書きしていません。最新の内容を確認してください。',true);
@@ -2339,6 +2389,10 @@ const panes=root.querySelector('.msd-panes');
         if (verify && e.checks) edit.checks=e.checks.filter(c=>room.checks[c.index]!==c.value);
         if (verify && e.post && room.post===e.post.value) delete edit.post;
         const result=await run('saveServiceHubTrial',edit);
+        if(e.field==='inspection' && (result?.date!==e.date || !Array.isArray(result.checks) ||
+            !e.checks.every(c=>result.checks[c.index]===c.value) || (e.post && result.post!==e.post.value))){
+          throw Object.assign(Error('保存結果の照合に失敗しました。'),{receipt:true});
+        }
         connectionRestored();
         if (e.field==='inspection') {
           room.checks=result.checks; version=result.version;
@@ -2425,7 +2479,7 @@ const panes=root.querySelector('.msd-panes');
       }
       syncAfterWake();
       if (edit.post) { showFloor(activeFloor,selected.number); renderMap(); }
-      if (selected===room) {
+      if (selected===room && !waitingDay) {
         details.querySelector('[data-field="post"]').disabled=!canSelectPost(room);
         for (const input of details.querySelectorAll('[data-check]')) {
           const index=Number(input.dataset.check);
@@ -2514,12 +2568,21 @@ const panes=root.querySelector('.msd-panes');
   }
 
   function selectRoom(room) {
+    if(selected!==room)quick.leave();
     const roomChanged = selected !== room;
     selected = room;
     list.querySelectorAll('[data-room]').forEach(button => {
       button.setAttribute('aria-pressed', String(button.dataset.room === room.number));
     });
+    if(quick.active()){
+      details.innerHTML=quick.detail(room.number);
+      return;
+    }
     details.innerHTML = detail(displayedRoom(room));
+    if(quick.keep(room.number)){
+      const checks=details.querySelector('.msd-checks');
+      if(checks)details.querySelector('.msd-detail-head').after(checks.closest('.msd-detail-section'));
+    }
     for (const input of details.querySelectorAll('[data-check]')) {
       const pending = pendingChecks.get(room.number + ':' + input.dataset.check);
       if (pending) input.checked = pending.value;
@@ -2536,7 +2599,7 @@ const panes=root.querySelector('.msd-panes');
     const fullView = floor === 'all';
     const visibleRooms = fullView ? allRooms : floorRooms[Number(floor) - 1];
     const nextRoom = visibleRooms.find(room => room.number === preferredRoom) || visibleRooms[0];
-    const renderList = rooms => `${roomColumns}<ul class="msd-rooms">${rooms.map(room => roomRow(room, nextRoom.number)).join('')}</ul>`;
+    const renderList = rooms => `${quick.active()?'<div class="msd-columns"><span>客室</span><span>点検チェック</span></div>':roomColumns}<ul class="msd-rooms">${rooms.map(room => roomRow(room, nextRoom.number)).join('')}</ul>`;
 
     floorButtons.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.floor === floor)));
     count.textContent = `${visibleRooms.length}室`;
@@ -2567,6 +2630,7 @@ const panes=root.querySelector('.msd-panes');
     openPhoneRoomDetail();
   });
   details.addEventListener('change', async event => {
+    if(event.target.matches('[data-start-check]')){quick.capture(event.target);return;}
     if (event.target.matches('[data-check]')) {
       const index = Number(event.target.dataset.check);
       const room = selected;
@@ -2630,7 +2694,164 @@ const panes=root.querySelector('.msd-panes');
     }
     if (selected === room) details.querySelector(`[data-field="${field}"]`)?.focus();
   });
+// Only physical checkmarks may be entered before a verified ledger is available.
+  // No guest data, account tokens, names or free text in the startup queue.
+  const quick = (()=>{
+    const prefix='mh-trial-start-v1:';
+    const drafts=new Map(), occupied=new Set();
+    let owner='', token='', startedDay='', storageError=false, touched=false;
+    const session=()=>localStorage.getItem('matsudaya-rooms-session');
+    const digest=async text=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text))),n=>n.toString(16).padStart(2,'0')).join('');
+    const signature=(day,r)=>digest(JSON.stringify([token,day,r.number,roomIdentity(r),!!r.arrived,!!r.departed]));
+    const anchorKey=(day,n)=>prefix+owner+':seen:'+day+':'+n;
+    const mine=()=>owner && token===session();
+    const active=()=>waitingDay && startedDay===roomToday() && mine();
+    const count=()=>[...drafts.values()].reduce((n,d)=>n+d.checks.length,0);
+    function put(d){
+      try {
+        localStorage.setItem(d.id,JSON.stringify(d));
+        storageError=false;
+        return true;
+      } catch {storageError=true;return false;}
+    }
+    function abandon(d,reason){
+      d.stopped=reason;
+      put(d);
+      showFailure(jobFor(d),reason,true);
+    }
+    function jobFor(d){
+      return {id:d.id,quick:d,edit:{field:'inspection',date:d.day,room:d.number,
+        checks:d.checks.map(index=>({index,previous:false,value:true}))}};
+    }
+    function begin(){
+      if(!mine())return false;
+      const day=roomToday();
+      if(day===startedDay)return true;
+      startedDay=day;
+      drafts.clear();
+      touched=false;
+      try{
+        for(const id of Object.keys(localStorage).filter(s=>s.startsWith(prefix+owner+':'))){
+          if(id.startsWith(prefix+owner+':seen:')){
+            if(!id.startsWith(prefix+owner+':seen:'+day+':'))localStorage.removeItem(id);
+            continue;
+          }
+          if(occupied.has(id)||failedEdits.has(id))continue;
+          const d=JSON.parse(localStorage.getItem(id));
+          if(!d||d.id!==id||!allRooms.some(r=>r.number===d.number)||!Array.isArray(d.checks)||
+            !d.checks.length||d.checks.length>4||!d.checks.every(i=>Number.isInteger(i)&&i>=0&&i<4))continue;
+          if(d.day!==day){abandon(d,d.day+' 分です。本日の台帳には送信しません。');continue;}
+          if(d.stopped){abandon(d,'前回の点検を台帳と照合できません。内容を確認してください。');continue;}
+          if(drafts.has(d.number)){abandon(d,'同じ部屋の未送信分が複数あります。確認してください。');continue;}
+          drafts.set(d.number,d);if(d.number===selected?.number)touched=d.number;
+        }
+      }catch{storageError=true;}
+      showFloor(activeFloor||'1',selected?.number);
+      return true;
+    }
+    function row(n,chosen){
+      const total=drafts.get(n)?.checks.length||0;
+      return '<li><button class="msd-row" type="button" data-room="'+n+'" aria-pressed="'+(n===chosen)+'">'+
+        '<span class="msd-number">'+n+'</span><span data-start-count>'+ (total?total+'項目・未送信':'')+'</span></button></li>';
+    }
+    function detail(n){
+      const values=drafts.get(n)?.checks||[];
+      return '<div class="msd-detail-head"><h3>'+n+'号室</h3></div>'+
+        '<div class="msd-detail-section"><h4>点検項目</h4><ul class="msd-checks">'+
+        checklist.map((label,i)=>'<li><label class="msd-check"><input type="checkbox" data-start-check="'+i+'" data-start-day="'+startedDay+'" data-start-room="'+n+'"'+(values.includes(i)?' checked':'')+'>'+label+'</label></li>').join('')+
+        '</ul><p class="msd-meta">宿泊情報と担当者は、台帳の取得後に表示します。</p></div>';
+    }
+    function capture(input){
+      const n=input.dataset.startRoom, i=Number(input.dataset.startCheck);
+      if(!active()||n!==selected.number||input.dataset.startDay!==startedDay||!Number.isInteger(i)||i<0||i>3)return;
+      let d=drafts.get(n);
+      if(!d)d={id:prefix+owner+':'+crypto.randomUUID(),number:n,day:startedDay,checks:[],pin:localStorage.getItem(anchorKey(startedDay,n))};
+      const next=new Set(d.checks);
+      if(input.checked)next.add(i);else next.delete(i);
+      const updated={...d,checks:[...next]};
+      try{
+        if(next.size){
+          if(!put(updated))throw Error();
+          drafts.set(n,updated);
+        }else{
+          localStorage.removeItem(d.id);
+          drafts.delete(n);
+        }
+      }catch{
+        input.checked=d.checks.includes(i);
+        paintStatus('端末に保存できません。台帳の接続後にもう一度入力してください。','error');
+        return;
+      }
+      touched=n;
+      const label=list.querySelector('[data-room="'+n+'"] [data-start-count]');
+      if(label)label.textContent=next.size?next.size+'項目・未送信':'';
+      updateSaveStatus();
+    }
+    function rememberStay(day,r){
+      const key=anchorKey(day,r.number);
+      const forOwner=owner;
+      signature(day,r).then(hash=>{
+        if(forOwner===owner&&mine()&&day===date)localStorage.setItem(key,hash);
+      }).catch(()=>{storageError=true;});
+    }
+    function eligible(r){
+      return r && r.status!=='未使用' && String(r.guestName||'').trim() &&
+        !/^(予備|緊急時用|使用不可)/.test(r.guestName) && !/予備部屋|緊急時用|使用不可|掃除不要/.test(r.summary||'') &&
+        !r.post && Array.isArray(r.checks)&&r.checks.length===4&&r.checks.every(v=>typeof v==='boolean');
+    }
+    async function pin(job,r){
+      const d=job.quick;
+      if(!mine()||!eligible(r)||!version||d.day!==roomToday()||job.stay!==roomIdentity(r))return false;
+      const hash=await signature(d.day,r);
+      const stored=JSON.parse(localStorage.getItem(d.id)||'null');
+      if(!mine()||!stored||stored.stopped||stored.day!==d.day||stored.number!==d.number||
+         (d.pin && d.pin!==hash)||(stored.pin&&stored.pin!==hash)||JSON.stringify(stored.checks)!==JSON.stringify(d.checks))return false;
+      d.pin=hash;
+      return put(d);
+    }
+    function reconcile(){
+      if(!mine())return;
+      for(const d of drafts.values()){
+        if(d.day!==date){abandon(d,'対象日が変わったため自動送信を中止しました。');continue;}
+        const room=allRooms.find(r=>r.number===d.number);
+        if(!eligible(room)){abandon(d,'宿泊情報が未確認、または点検済みです。台帳を確認してください。');continue;}
+        const job=jobFor(d);
+        job.stay=roomIdentity(room);
+        occupied.add(d.id);
+        for(const c of job.edit.checks)pendingChecks.set(d.number+':'+c.index,c);
+        submit(job,true).finally(()=>{
+          occupied.delete(d.id);
+          for(const c of job.edit.checks){
+            const key=d.number+':'+c.index;
+            if(pendingChecks.get(key)===c)pendingChecks.delete(key);
+          }
+          if(selected===room&&!waitingDay)selectRoom(room);
+          syncAfterWake();
+        });
+      }
+      drafts.clear();
+      startedDay='';
+    }
+    async function init(){
+      if(!await pagesConnection.isConnected()||!(token=session()))return;
+      owner=await digest(prefix+token);
+      if(waitingDay||!ready){
+        checkDay();
+      }else{
+        // A cached or unusually quick response may arrive before key creation.
+        waitingDay=true;
+        begin();
+        releaseDay();
+        for(const r of allRooms)rememberStay(date,r);
+      }
+      updateSaveStatus();
+    }
+    return {active,begin,detail,row,capture,count,reconcile,pin,rememberStay,init,
+      error:()=>storageError, hasSession:()=>!!owner&&mine(), keep:n=>touched===n,leave:()=>{touched=false;}};
+  })();
+
   showFloor('1', '105');
+  void quick.init().catch(()=>paintStatus('端末の一時保存を開始できません。台帳を取得しています。','error'));
   return {
     showPage, openRoom, invalidate() { lastRoomRead = 0; },
     setAdministratorView(enabled) {
@@ -3305,3 +3526,9 @@ const panes=root.querySelector('.msd-panes');
       (serviceWorkflow.homeData().error&&meetingConnection.registration()))) void refreshMeetingHome();
   },15000);
 })();
+
+// Never register on another site, a production path, or a local QA page.
+if(location.origin==='https://matsudaya-vp.github.io' && location.pathname==='/service-hub-trial/pages.html' && 'serviceWorker' in navigator){
+  navigator.serviceWorker.register('./trial-shell.js',{scope:'./',updateViaCache:'none'})
+    .catch(()=>console.warn('オフライン起動の準備ができません。'));
+}
