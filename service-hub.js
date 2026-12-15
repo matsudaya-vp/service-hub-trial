@@ -499,6 +499,9 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   function textCell(id) {
     const {text, label, stamp} = field(id);
     const time=stamp?'<small class="mh-note-time" aria-label="最終更新 '+stamp+'">'+stamp+'</small>':'';
+    if (!text.trim() && id.startsWith("handover-") && writable()) {
+      return '<button type="button" class="ap-detail" style="width:100%;min-height:44px;text-align:left" data-overview-edit-text="' + id + '" aria-label="' + label + 'を書く">＋ 申し送りを書く</button>';
+    }
     const preview = text ? '<button type="button" class="ap-detail" data-overview-read-text="' + id + '">' + escapeHtml(text.replace(/\r?\n/g," ")) + '</button>' : '<span class="ap-note">—</span>';
     const pencil = writable() ? '<button type="button" class="ap-pencil" data-overview-edit-text="' + id + '" aria-label="' + escapeHtml(label) + 'を編集"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 4 4M4 20l1-5L16 4a2.8 2.8 0 0 1 4 4L9 19z"/></svg></button>' : "";
     return '<div class="ap-text-field">' + preview + time + pencil + '</div>';
@@ -575,7 +578,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
         '</strong><button type="button" data-overview-day="' + (showingFirst ? schedule.previous : history.first) + '">' +
         (showingFirst ? '前営業日へ戻る ' + shortDate(schedule.previous) : '休館初日の記録を見る ' + shortDate(history.first)) + '</button></div>';
     }
-    const notes = snapshot.handover.filter(note => note.text.trim())
+    const notes = snapshot.handover.filter(note => snapshot.date > today() || note.text.trim())
       .map(note => '<tr><td>' + textCell(note.id) + '</td></tr>').join('');
     const shifts = ["早番","遅出","中抜","9時出","午前休","午後休"].map((label,index) => {
       const names = snapshot.attendance[index] ?? [];
@@ -595,7 +598,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   function openText(id, edit) {
     const current = field(id);
     editing = edit ? {id,previous:current.raw??current.text,date:snapshot.date} : null;
-    dialog.querySelector("h3").textContent = current.label + (edit ? "を編集" : "");
+    dialog.querySelector("h3").textContent = (id.startsWith("handover-") ? snapshot.date + " " : "") + current.label + (edit ? "を編集" : "");
     form.hidden = !edit;
     dialog.querySelector("[data-overview-read]").hidden = edit;
     dialog.querySelector("[data-overview-full]").hidden = edit;
@@ -1906,12 +1909,16 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   },
   homeData(){
    const homeDate=meetingConnection.today();
-   const {attendance,handover,completion,labels,attendanceDraftWarning}=(homeRecord?.date===homeDate?homeRecord.data:null)??{
+   const {attendance,handover,completion,labels,assignments,attendanceDraftWarning}=(homeRecord?.date===homeDate?homeRecord.data:null)??{
     attendance:emptyAttendance(),handover:[],completion:{},labels:{}
    };
    const allowed=businessSchedule?.tasks[homeDate];
    const available=businessSchedule?.modes[homeDate]==='checkout'?checkoutTasks:allTasks;
-   const tracked=available.filter(({id})=>Object.hasOwn(completion,id)&&(!allowed||allowed.includes(id)));
+   const tracked=available.filter(({id})=>{
+    if(!Object.hasOwn(completion,id)||(allowed&&!allowed.includes(id)))return false;
+    const team=assignments?.[id];
+    return [team?.main,team?.sub].some(name=>!isUnassigned(name?.trim()));
+   });
    const remaining=tracked.filter(({id})=>!completion[id]).map(task=>{
     const label=taskName(task,labels,homeDate);
     return task.id.startsWith('floor-')?label+' '+task.group:label;
