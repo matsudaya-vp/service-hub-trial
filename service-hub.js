@@ -79,20 +79,34 @@ const hubNetwork = (() => {
 
 const pagesConnection = (() => {
   const api = 'https://script.google.com/macros/s/AKfycbwOqDZPplQZyrRVHhJEohcQK3MwZC9UJndsMUHNQstGUD4VLJUM9PobHQmufc62Ycsf5A/exec?hubApi=1';
-  const authUrl = 'https://script.google.com/macros/s/AKfycbwqC986zCD0MRy6izxeNr2zl03Ds5YDGDk9Rq283LaHIMw3SqN4tklOcuVOwgXk3nAZoQ/exec';
   const sessionKey = 'matsudaya-rooms-session';
-  const proofKey = 'matsudaya-rooms-proof';
   const login = document.getElementById('hub-pages-login');
   const logout = document.getElementById('hub-pages-logout');
   const status = document.getElementById('hub-pages-status');
-  const alert = document.getElementById('hub-pages-alert');
-  const hex = bytes => Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
-  let session = localStorage.getItem(sessionKey);
+  const bindingKey=sessionKey+'-binding';
+  let session=null, pending=null, owner=null, retryAfter=0, failure='';
+  const prompt=document.createElement('dialog');
+  prompt.style.cssText='border:none;border-radius:12px;padding:24px;max-width:min(90vw,400px);color:#18352e';
+  prompt.innerHTML='<h2 style="margin:0">おしごとボード</h2><p>出勤者・担当割り・客室台帳にまとめて接続します。</p><button type="button" class="mh-action mh-primary">Googleでログイン</button>';
+  prompt.querySelector('button').style.cssText='background:#245440;color:white;font:600 16px system-ui;border:0;border-radius:6px;padding:12px;width:100%;cursor:pointer';
+  document.body.append(prompt);
+  const signIn=()=>location.assign(meetingConnection.url+'?from=hub-trial');
+  prompt.querySelector('button').addEventListener('click',signIn);
+  prompt.addEventListener('cancel',e=>e.preventDefault());
   function showStatus(message) {
-    status.textContent = message;
-    login.hidden = !!session;
-    logout.hidden = !session;
-    alert.hidden = !!session;
+    status.textContent=message;
+    const registered=!!meetingConnection.registration();
+    login.hidden=!!session;
+    login.textContent=registered?'台帳に再接続':'Googleでログイン';
+    logout.hidden=!registered;
+    if(!registered&&!prompt.open)prompt.showModal();
+    if(registered&&prompt.open)prompt.close();
+  }
+  function signedOut(){
+    if(meetingConnection.registration())return;
+    session=null;
+    owner=null;
+    showStatus('ログインが必要です。');
   }
   async function send(action, payload = {}, onTiming) {
     const started = onTiming ? performance.now() : 0;
@@ -107,65 +121,81 @@ const pagesConnection = (() => {
       throw Error('接続情報が変わりました。画面を開き直してください。');
     if (onTiming) onTiming({ wait: receivedHeaders - started, body: performance.now() - receivedHeaders });
     if (!reply.ok) {
-      if (reply.auth) {
-        session = null;
-        localStorage.removeItem(sessionKey);
-        showStatus('Googleで接続し直してください。');
-      }
       const error = new Error(reply.message || '客室台帳に接続できませんでした。');
+      error.auth=reply.auth;
       error.accessDenied = reply.auth || reply.accessDenied ||
         (action === 'shiftSchedule' && reply.message === 'このGoogleアカウントにはシフト表の閲覧権限がありません。');
       throw error;
     }
     return reply.data;
   }
-  login.addEventListener('click', async () => {
-    login.disabled = true;
-    try {
-      const proof = hex(crypto.getRandomValues(new Uint8Array(32)));
-      const challenge = hex(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(proof))));
-      localStorage.setItem(proofKey, JSON.stringify({ proof, challenge, expires: Date.now() + 600000 }));
-      location.assign(authUrl + '?view=service-hub-auth&challenge=' + challenge);
-    } catch {
-      showStatus('Google認証画面を開けませんでした。');
-      login.disabled = false;
-    }
-  });
-  logout.addEventListener('click', async () => {
-    logout.disabled = true;
-    try {
-      if (session) await send('logout', { session });
-    } finally {
-      localStorage.removeItem(sessionKey);
+  login.addEventListener('click',()=>meetingConnection.registration()?location.reload():signIn());
+  logout.addEventListener('click',async()=>{
+    logout.disabled=true;
+    const old=session;
+    localStorage.removeItem(meetingConnection.registrationKey);
+    try { if(old)await send('logout',{session:old}); }
+    finally {
+      if(old&&localStorage.getItem(sessionKey)===old){
+        localStorage.removeItem(sessionKey);
+        localStorage.removeItem(bindingKey);
+      }
       location.reload();
     }
   });
-  async function connect() {
-    const grant = /^#grant=([a-f0-9]{64})\.([a-f0-9]{64})$/.exec(location.hash);
-    if (!grant) {
-      showStatus(session ? '接続済み' : '客室点検・全館状況を使うにはGoogleで接続してください。');
-      return;
-    }
-    history.replaceState(null, '', location.pathname + location.search);
-    login.disabled = true;
-    showStatus('Google認証を確認しています…');
+  async function fingerprint(ticket,token) {
+    const bytes=new TextEncoder().encode(ticket+'|'+token);
+    return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))).join('.');
+  }
+  async function connect(id){
+    const registration=meetingConnection.registration().session;
+    const current=localStorage.getItem(sessionKey);
+    showStatus('接続を確認しています…');
     try {
-      const pending = JSON.parse(localStorage.getItem(proofKey) || 'null');
-      if (!pending || pending.challenge !== grant[2] || Date.now() > pending.expires) throw new Error();
-      localStorage.removeItem(proofKey);
-      session = await send('redeem', { grant: grant[1], proof: pending.proof });
-      localStorage.setItem(sessionKey, session);
+      const known=current&&localStorage.getItem(bindingKey)===await fingerprint(registration,current);
+      const next=known?current:await send('boardLogin',{registration,current});
+      if(!/^[a-f0-9]{64}$/.test(next))throw Error('台帳に接続できません。');
+      const binding=await fingerprint(registration,next);
+      if(meetingConnection.identity()!==id)return;
+      if(localStorage.getItem(sessionKey)!==current){showStatus('別のタブで接続が変わりました。画面を開き直してください。');return;}
+      localStorage.setItem(sessionKey,next);
+      localStorage.setItem(bindingKey,binding);
+      session=next;
+      owner=id;
+      failure='';
       showStatus('接続済み');
-    } catch {
-      showStatus('接続できませんでした。「Googleで接続」から開き直してください。');
-    } finally {
-      login.disabled = false;
+    }catch(e){
+      if(meetingConnection.identity()!==id)return;
+      if(e.auth&&registration===meetingConnection.registration()?.session){
+        localStorage.removeItem(meetingConnection.registrationKey);
+        signedOut();
+        return;
+      }
+      retryAfter=Date.now()+10000;
+      failure=e.accessDenied?e.message:'台帳に接続できません。通信を確認して再接続してください。';
+      showStatus(failure);
     }
   }
-  const ready = connect();
+  function ready(){
+    const id=meetingConnection.identity();
+    if(!id)return signedOut();
+    if(session&&owner===id)return;
+    session=null;
+    if(!pending&&Date.now()>=retryAfter)pending=connect(id).finally(()=>{pending=null;});
+    return pending;
+  }
+  window.addEventListener('online',()=>{retryAfter=0;void ready();});
+  window.addEventListener('storage',e=>{
+    if(e.key===meetingConnection.registrationKey||e.key===sessionKey||e.key===null){
+      if(localStorage.getItem(sessionKey)!==session)session=null;
+      void ready();
+    }
+  });
+  Promise.resolve().then(ready);
   return {
+    signedOut,
     async isConnected() {
-      await ready;
+      await ready();
       return !!session;
     },
     async importSetSheet() {
@@ -174,13 +204,21 @@ const pagesConnection = (() => {
       return send('importSetSheet', {session, confirmed:true, date:snapshot.date, version:snapshot.version});
     },
     async call(action, edit, onTiming) {
-      await ready;
-      if (!session) throw new Error('「セッティング」で「Googleで接続」を押してください。');
+      await ready();
+      if (!session||owner!==meetingConnection.identity()) throw new Error(failure||'ログインが必要です。');
       try {
         if(localStorage.getItem(sessionKey)!==session)throw Error('接続情報が変わりました。画面を開き直してください。');
         const sendNow=()=>send(action,{session,edit},onTiming);
         return await (action==='save'?hubNetwork.writing(sendNow):sendNow());
       } catch (error) {
+        if(error.auth&&session&&owner===meetingConnection.identity()){
+          const old=session;
+          session=null;
+          localStorage.removeItem(bindingKey);
+          await ready();
+          if(session&&action!=='save')return send(action,{session,edit},onTiming);
+          if(session&&old!==session)throw Error('接続を更新しました。未送信の入力を確認してください。');
+        }
         if (error instanceof TypeError || error instanceof SyntaxError) {
           throw new Error('客室台帳に接続できませんでした。通信状況を確認してください。');
         }
@@ -215,7 +253,7 @@ const meetingConnection = (() => {
     return next ? epoch : null;
   }
   function guard(owner) {
-    if(!owner || identity()!==owner)throw Error('ログイン状態が変わりました。担当割りアプリでGoogleログインし、画面を開き直してください。');
+    if(!owner || identity()!==owner)throw Error('ログイン状態が変わりました。再ログインしてください。');
   }
   async function once(action,payload,owner) {
     guard(owner);
@@ -226,7 +264,7 @@ const meetingConnection = (() => {
       body:JSON.stringify({action,payload,session:active.session})
     },read,read?20000:30000);
     guard(owner);
-    if(reply.code==='SIGN_IN' && active.session===sessionToken)localStorage.removeItem(registrationKey);
+    if(reply.code==='SIGN_IN' && active.session===sessionToken){localStorage.removeItem(registrationKey);pagesConnection.signedOut();}
     else if(reply.ok && reply.registration && active.session===sessionToken){
       localStorage.setItem(registrationKey,JSON.stringify(reply.registration));
       sessionToken=reply.registration.session;
@@ -295,7 +333,7 @@ const meetingConnection = (() => {
   async function request(action,payload,expected){
     if(action==='text' && /^handover-[0-2]$/.test(payload.id))payload={...payload,text:handoverValue(payload.text)};
     const owner=expected?.owner??identity();
-    if(!owner)throw Error('担当割りアプリでGoogleログインしてください。');
+    if(!owner)throw Error('ログインが必要です。');
     if(['completion','save','text'].includes(action)){
       return hubNetwork.writing(()=>safeWrite(action,payload,owner,expected,expected?.day??today()));
     }
@@ -852,7 +890,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   }
  }
  function renderSignIn(){
-  main.innerHTML='<p>ミーティングシートの利用にはGoogleログインが必要です。</p><a class="mh-action" href="'+meetingConnection.url+'" target="_blank" rel="noopener">担当割りアプリでGoogleログイン</a>';
+  main.textContent='ログインが必要です。';pagesConnection.signedOut();
  }
  let busy=false;
  function finishBusy(){
@@ -3307,14 +3345,7 @@ const panes=root.querySelector('.msd-panes');
       edit.textContent='本日の出勤者を登録';
       meetingNotice.append(' ',edit);
     }
-    if(data.error&&!meetingConnection.registration()){
-      const link=document.createElement('a');
-      link.href=meetingConnection.url;
-      link.target='_blank';
-      link.rel='noopener';
-      link.textContent='担当割りアプリを開く';
-      meetingNotice.append(' ',link);
-    }
+    if(!meetingConnection.registration()){meetingNotice.hidden=true;pagesConnection.signedOut();}
     for(const [id,update] of handoverRows) if(!data.handover.some(note=>note.id===id)) update('');
     const renderKey=JSON.stringify([data,Boolean(meetingConnection.registration())]);
     if(homeRenderKey===renderKey)return;

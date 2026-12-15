@@ -1237,8 +1237,6 @@
       <button type="button" data-go="shifts"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18"/></svg>シフト表</button>
     </nav>
     <div class="mh-rail-footer">
-      <button id="hub-pages-alert" type="button" data-go="admin" hidden
-        style="grid-column:1/-1;min-height:44px;background:#f7dfac;color:#342509;border:1px solid #ad7e33;border-radius:7px;padding:6px 8px;font-weight:700">客室台帳 未接続</button>
       <nav class="mh-nav" aria-label="設定メニュー">
         <button type="button" data-go="admin"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="m10 3-.6 2.5-2 .9L5 5.6 3.4 8.4l1.8 1.8v2.4l-1.8 1.8L5 17.2l2.4-.8 2 .9.6 2.7h4l.6-2.7 2-.9 2.4.8 1.6-2.8-1.8-1.8v-2.4l1.8-1.8L19 5.6l-2.4.8-2-.9L14 3z"/></svg>セッティング</button>
       </nav>
@@ -1350,11 +1348,11 @@
     <section class="mh-screen mh-admin-screen" data-screen="admin" aria-label="セッティング" hidden>
       <header class="mh-date-band" data-mh-page="セッティング"></header>
       <div class="mh-admin-grid">
-      <section class="mh-panel" id="hub-pages-access" aria-label="客室台帳への接続">
-        <h2>客室台帳への接続</h2>
+      <section class="mh-panel" id="hub-pages-access" aria-label="おしごとボードへの接続">
+        <h2>おしごとボードへの接続</h2>
         <p id="hub-pages-status" role="status" style="margin:6px 0"></p>
-        <button id="hub-pages-login" class="mh-action mh-primary" type="button">Googleで接続</button>
-        <button id="hub-pages-logout" class="mh-action" type="button" hidden>接続解除</button>
+        <button id="hub-pages-login" class="mh-action mh-primary" type="button">Googleでログイン</button>
+        <button id="hub-pages-logout" class="mh-action" type="button" hidden>ログアウト</button>
         <p class="mh-muted" style="margin-top:8px">到着・出発・備考・点検項目を保存できます。出勤者・担当割り・申し送りは既存のミーティングシートと連動します。</p>
       </section>
       <section class="mh-panel">
@@ -1390,7 +1388,7 @@
   </main>
 </div>
 
-<script src="./service-hub.js?v=handover-review-6"></script>
+<script src="./service-hub.js?v=login-review-7"></script>
 
 </body>
 </html>
