@@ -293,6 +293,7 @@ const meetingConnection = (() => {
     }finally{if(waiting)hubNetwork.warning(-1);}
   }
   async function request(action,payload,expected){
+    if(action==='text' && /^handover-[0-2]$/.test(payload.id))payload={...payload,text:handoverValue(payload.text)};
     const owner=expected?.owner??identity();
     if(!owner)throw Error('担当割りアプリでGoogleログインしてください。');
     if(['completion','save','text'].includes(action)){
@@ -399,6 +400,17 @@ function mountHubDateBand(header, title, date = hubDemoToday) {
   return band;
 }
 
+// Store the JST revision with the text in one atomic sheet write.
+function handoverValue(text,now=new Date()){
+  if(!text.trim())return '';
+  const time=new Date(now.getTime()+9*3600000).toISOString().slice(0,19).replace('T',' ').replaceAll('-','/');
+  return text+'\n〔最終更新 '+time+'〕';
+}
+function handoverParts(raw){
+  const match=/\n〔最終更新 (\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}:\d{2})〕$/.exec(raw);
+  return match ? {text:raw.slice(0,match.index),stamp:match[1].slice(5,16)} : {text:raw,stamp:''};
+}
+
 window.mountAssignmentOverview = function (host, initial, hooks) {
   let snapshot = initial;
   let editing = null;
@@ -441,16 +453,17 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   function field(id) {
     if (id.startsWith("handover-")) {
       const note = snapshot.handover.find(row => row.id === id);
-      return {label:"申し送り事項 " + (Number(id.split("-")[1]) + 1), text:note?.text ?? ""};
+      return {label:"申し送り事項 " + (Number(id.split("-")[1]) + 1), raw:note?.text ?? "", ...handoverParts(note?.text ?? "")};
     }
     return {label:(snapshot.tasks.find(task => task.id === id)?.name ?? "") + "の特記事項", text:snapshot.notes[id] ?? ""};
   }
 
   function textCell(id) {
-    const {text, label} = field(id);
+    const {text, label, stamp} = field(id);
+    const time=stamp?'<small class="mh-note-time" aria-label="最終更新 '+stamp+'">'+stamp+'</small>':'';
     const preview = text ? '<button type="button" class="ap-detail" data-overview-read-text="' + id + '">' + escapeHtml(text.replace(/\r?\n/g," ")) + '</button>' : '<span class="ap-note">—</span>';
     const pencil = writable() ? '<button type="button" class="ap-pencil" data-overview-edit-text="' + id + '" aria-label="' + escapeHtml(label) + 'を編集"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 4 4M4 20l1-5L16 4a2.8 2.8 0 0 1 4 4L9 19z"/></svg></button>' : "";
-    return '<div class="ap-text-field">' + preview + pencil + '</div>';
+    return '<div class="ap-text-field">' + preview + time + pencil + '</div>';
   }
 
   function taskTable() {
@@ -543,7 +556,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
 
   function openText(id, edit) {
     const current = field(id);
-    editing = edit ? {id,previous:current.text,date:snapshot.date} : null;
+    editing = edit ? {id,previous:current.raw??current.text,date:snapshot.date} : null;
     dialog.querySelector("h3").textContent = current.label + (edit ? "を編集" : "");
     form.hidden = !edit;
     dialog.querySelector("[data-overview-read]").hidden = edit;
@@ -3204,8 +3217,15 @@ const panes=root.querySelector('.msd-panes');
     let latest = '';
     let previous = '';
 
-    function refresh(value) {
-      latest = value;
+    const time=document.createElement('small');
+    time.className='mh-note-time';
+    edit.before(time);
+    function refresh(raw) {
+      latest = raw;
+      const {text:value,stamp}=handoverParts(raw);
+      time.textContent=stamp;
+      time.hidden=!stamp;
+      time.title='最終更新 '+stamp;
       const empty = !value.trim();
       text.textContent = empty ? '申し送りを書く' : value;
       text.classList.toggle('mh-muted', empty);
@@ -3222,13 +3242,13 @@ const panes=root.querySelector('.msd-panes');
     full.addEventListener('click', () => {
       handoverReader.querySelector('h2').textContent = label;
       const body = handoverReader.querySelector('[data-home-handover-body]');
-      body.textContent = latest;
+      body.textContent = handoverParts(latest).text;
       handoverReader.showModal();
       body.scrollTop = 0;
     });
     edit.addEventListener('click', () => {
       previous = latest;
-      input.value = latest;
+      input.value = handoverParts(latest).text;
       alert.textContent = '';
       view.hidden = true;
       form.hidden = false;
