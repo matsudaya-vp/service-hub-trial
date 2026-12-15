@@ -317,7 +317,16 @@ const hubDemoRokuyo = {};
 const hubDateFormatter = new Intl.DateTimeFormat('ja-JP', {
   timeZone: 'Asia/Tokyo', year: 'numeric', month: 'numeric', day: 'numeric', weekday: 'short'
 });
+const progressTimes=new Map();
+function paintProgressTime(band,day){
+  const clock=band?.querySelector('.mh-progress-clock');
+  if(!clock)return;
+  const value=progressTimes.get(day)||'';
+  clock.textContent=value?'進捗取得 '+value:'';
+  clock.hidden=!value;
+}
 function setHubDate(element, date) {
+  paintProgressTime(element.closest('.mh-date-band-main'),date);
   const parts = Object.fromEntries(hubDateFormatter.formatToParts(new Date(date + 'T12:00:00+09:00'))
     .map(({type, value}) => [type, value]));
   const rokuyo = element.nextElementSibling;
@@ -377,6 +386,11 @@ async function loadHubForecast() {
 
 function mountHubDateBand(header, title, date = hubDemoToday) {
   const band = document.getElementById('mh-date-band-template').content.firstElementChild.cloneNode(true);
+  if(title==='ホーム'||title==='担当・進捗'){
+    const clock=document.createElement('small');
+    clock.className='mh-progress-clock';
+    band.querySelector('.mh-weather').prepend(clock);
+  }
   renderHubForecast(band);
   band.querySelector('.mh-page-name').textContent = title;
   setHubDate(band.querySelector('.mh-target-date'), date);
@@ -672,6 +686,10 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
    if(identity&&progressRequests.get(date)?.promise===promise){
     if(progressCache.size>=8)progressCache.delete(progressCache.keys().next().value);
     progressCache.set(date,{identity,at:Date.now(),data});
+     progressTimes.set(date,new Date().toLocaleTimeString('ja-JP',{timeZone:'Asia/Tokyo',hour:'2-digit',minute:'2-digit'}));
+     for(const band of document.querySelectorAll('.mh-date-band-main')){
+       if(band.querySelector('.mh-target-date')?.dateTime===date)paintProgressTime(band,date);
+     }
    }
    return data;
   }).finally(()=>{if(progressRequests.get(date)?.promise===promise)progressRequests.delete(date);});
@@ -1043,7 +1061,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
  stamp.hidden=true;
  const digestProgress=async data=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',
    new TextEncoder().encode(JSON.stringify(data)))),b=>b.toString(16).padStart(2,'0')).join('');
- let syncing=false, syncedDay='', syncedAt='', progressWarning='';
+ let syncing=false, progressWarning='';
  stamp.setAttribute('role','status');
  stamp.addEventListener('click',()=>{
    for(const key of progressKeys()){
@@ -1063,15 +1081,10 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
    if(!stamp.isConnected)pane.prepend(stamp);
    let n=0;
    try{n=progressKeys().length;}catch{progressWarning='端末保存を利用できません';}
-   stamp.textContent=[progressWarning,n?'進捗 未確認 '+n+'件':'',syncedAt&&syncedDay===meetingConnection.today()?'進捗取得 '+syncedAt:''].filter(Boolean).join(' ｜ ');
-   stamp.hidden=!stamp.textContent||(!n&&!progressWarning&&!isProgressVisible()&&hub.querySelector('.mh-home').hidden);
+   stamp.textContent=[progressWarning,n?'進捗 未確認 '+n+'件':''].filter(Boolean).join(' ｜ ');
+   stamp.hidden=!stamp.textContent;
    stamp.style.display=stamp.hidden?'none':'block';
    stamp.style.background=n||progressWarning?'#fff2ce':'#eef5ef';
- }
- function markProgressRead(day){
-   if(day===meetingConnection.today())syncedDay=day;
-   if(day===meetingConnection.today())syncedAt=new Date().toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit'});
-   showSync();
  }
  async function stageProgress(date,id,checked,expected){
    const session=meetingConnection.registration()?.session;
@@ -1255,7 +1268,6 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   try {
     const result=await request('load',{date:current.date,scope:'progress'});
     if(!isProgressVisible()||current!==state||state.view!=='view'||busy||completionWrites||overviewUI?.isEditing()||version!==completionVersion)return;
-    markProgressRead(current.date);
     const note=main.querySelector('#aw-completion-status');
     if(note?.dataset.readError){note.textContent='';delete note.dataset.readError;}
     for(const key of uncertain){
@@ -1828,7 +1840,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
     const [data]=await Promise.all([request("load",{date,scope:"progress",reuse:true}),loadBusinessSchedule()]);
 
     if(date!==meetingConnection.today()||homeRequest!==work)return;
-    homeRecord={date,data};markProgressRead(date);
+    homeRecord={date,data};
     homeError='';
     } catch(error) {
     if(homeRequest!==work)return;
