@@ -563,8 +563,12 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
     element.querySelector('[data-overview-action="edit"]').hidden = !writable() || mode === "closed";
     element.querySelector('.ap-read-only').hidden = writable();
     const status = element.querySelector("#aw-completion-count");
+    const notes = snapshot.handover.filter(note => snapshot.date > today() || note.text.trim())
+      .map(note => '<tr><td>' + textCell(note.id) + '</td></tr>').join('');
+    const handoff = '<section class="ap-handoff"><h3 class="ap-section-title">申し送り' +
+      (notes ? '</h3><table><tbody>' + notes + '</tbody></table>' : '<span class="ap-handoff-empty">申し送り事項なし</span></h3>') + '</section>';
     if (mode === "closed") {
-      body.innerHTML = '<p>この日の業務はありません。</p>';
+      body.innerHTML = (notes ? handoff : '') + '<p>この日の業務はありません。</p>';
       status.textContent = "";
       return;
     }
@@ -578,15 +582,12 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
         '</strong><button type="button" data-overview-day="' + (showingFirst ? schedule.previous : history.first) + '">' +
         (showingFirst ? '前営業日へ戻る ' + shortDate(schedule.previous) : '休館初日の記録を見る ' + shortDate(history.first)) + '</button></div>';
     }
-    const notes = snapshot.handover.filter(note => snapshot.date > today() || note.text.trim())
-      .map(note => '<tr><td>' + textCell(note.id) + '</td></tr>').join('');
     const shifts = ["早番","遅出","中抜","9時出","午前休","午後休"].map((label,index) => {
       const names = snapshot.attendance[index] ?? [];
       return '<div><dt>' + label + '</dt><dd>' + (names.length ?
         names.map(name => '<span>' + escapeHtml(name) + '</span>').join(" ") : '<span class="ap-note">ーー</span>') + '</dd></div>';
     }).join("");
-    body.innerHTML = historyBar + '<div class="ap-overview"><section class="ap-handoff"><h3 class="ap-section-title">申し送り' +
-      (notes ? '</h3><table><tbody>' + notes + '</tbody></table>' : '<span class="ap-handoff-empty">申し送り事項なし</span></h3>') + '</section>' +
+    body.innerHTML = historyBar + '<div class="ap-overview">' + handoff +
       '<section><h3 class="ap-section-title">出勤者</h3><dl class="ap-shifts">' + shifts + '</dl></section></div>' +
       '<div class="ap-layout"><div class="ap-daily">' + taskTable() + '</div><div class="ap-floor-panel">' + floorTable() +
       '</div><div class="ap-pair">' + smallTable("清掃業務","clean-",true) + smallTable("共通業務","common-",false) + '</div></div>';
