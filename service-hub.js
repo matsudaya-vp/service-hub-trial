@@ -563,8 +563,10 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
     element.querySelector('[data-overview-action="edit"]').hidden = !writable() || mode === "closed";
     element.querySelector('.ap-read-only').hidden = writable();
     const status = element.querySelector("#aw-completion-count");
-    const notes = snapshot.handover.filter(note => snapshot.date > today() || note.text.trim())
-      .map(note => '<tr><td>' + textCell(note.id) + '</td></tr>').join('');
+    const visibleNotes = snapshot.handover.filter(note => note.text.trim());
+    const nextSlot = writable() && snapshot.handover.find(note => !note.text.trim());
+    if (nextSlot) visibleNotes.push(nextSlot);
+    const notes = visibleNotes.map(note => '<tr><td>' + textCell(note.id) + '</td></tr>').join('');
     const handoff = '<section class="ap-handoff"><h3 class="ap-section-title">申し送り' +
       (notes ? '</h3><table><tbody>' + notes + '</tbody></table>' : '<span class="ap-handoff-empty">申し送り事項なし</span></h3>') + '</section>';
     if (mode === "closed") {
