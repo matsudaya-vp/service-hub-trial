@@ -386,10 +386,11 @@ async function loadHubForecast() {
 
 function mountHubDateBand(header, title, date = hubDemoToday) {
   const band = document.getElementById('mh-date-band-template').content.firstElementChild.cloneNode(true);
-  if(title==='ホーム'||title==='担当・進捗'){
+  if(['ホーム','担当・進捗','客室点検'].includes(title)){
     const clock=document.createElement('small');
-    clock.className='mh-progress-clock';
-    band.querySelector('.mh-weather').prepend(clock);
+    clock.className=title==='客室点検'?'mh-room-clock':'mh-progress-clock';
+    clock.hidden=true;
+    band.querySelector('.mh-calendar-date').append(clock);
   }
   renderHubForecast(band);
   band.querySelector('.mh-page-name').textContent = title;
@@ -2081,6 +2082,12 @@ function createRoomInspection(root, openInspection) {
   let fullRoomVersion;
   let lastFullRoomRead = 0;
   const FULL_ROOM_REFRESH_MS = 5 * 60 * 1000;
+  function paintRoomTime(){
+    const clock=root.querySelector('.mh-room-clock');
+    if(!clock)return;
+    clock.hidden=!lastRoomRead || !ready || date!==roomToday();
+    clock.textContent=clock.hidden?'':'同期 '+mapClock.format(new Date(lastRoomRead));
+  }
   function applySnapshot(snapshot) {
     requireCurrent(snapshot);
     if (snapshot.rooms.length !== allRooms.length || allRooms.some(room =>
@@ -2101,6 +2108,7 @@ function createRoomInspection(root, openInspection) {
     date = snapshot.date;
     ready = true;
     lastRoomRead = Date.now();
+    paintRoomTime();
     void restoreDrafts();
     const redraw=waitingDay;
     releaseDay();
@@ -2219,6 +2227,7 @@ function createRoomInspection(root, openInspection) {
         else applySnapshot(snapshot);
       }
       lastRoomRead = Date.now();
+      paintRoomTime();
       savedLabel='';
       mapTime.textContent=mapClock.format(new Date())+' 取得';
       mapError.textContent='';
@@ -2453,6 +2462,7 @@ const panes=root.querySelector('.msd-panes');
     waitingDay=true;
     savedLabel='';
     ready=false;
+    paintRoomTime();
     const enabled=quick.begin();
     panes.hidden=!enabled;
     panes.inert=!enabled;
@@ -2508,7 +2518,7 @@ const panes=root.querySelector('.msd-panes');
     const draftCount=quick.count();
     const info=quick.active()?(offline?'再接続中':'台帳を確認中')+' ｜ '+(draftCount?'端末に保存・未送信 '+draftCount+'項目':'点検チェックを入力できます'):
       waitingDay?(offline?'再接続中・本日の客室情報を待っています':'本日の客室情報を準備しています…'):
-      offline?'再接続中':pending?'保存中':savedLabel || (lastRoomRead?'同期 '+mapClock.format(new Date(lastRoomRead)):'');
+      offline?'再接続中':pending?'保存中':savedLabel;
     paintStatus([info,pending?(offline?'未送信 ':'残り ')+pending+'件':'',error,warning].filter(Boolean).join(' ｜ '),
       error||warning?'error':offline||waitingDay?'waiting':pending?'pending':'saved');
   }

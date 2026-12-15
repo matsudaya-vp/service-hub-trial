@@ -198,13 +198,15 @@
     display: flex; align-items: center; flex-wrap: wrap; gap: 5px; margin-inline-start: auto;
   }
   #matsudaya-service-hub .mh-date-band-main:has(.mh-progress-clock) { container-type:inline-size; }
-  #matsudaya-service-hub .mh-progress-clock { color:var(--sub); font:normal 12px/1.2 sans-serif; white-space:nowrap; margin-inline-end:6px; }
-  #matsudaya-service-hub .mh-progress-clock[hidden] { display:none; }
-  @container (max-width: 850px) {
-    #matsudaya-service-hub .mh-progress-clock:not([hidden]) + .mh-weather-place { display:none; }
+  #matsudaya-service-hub :is(.mh-progress-clock,.mh-room-clock) {
+    margin-inline-start:8px; color:var(--sub); font:normal 12px/1.2 sans-serif;
+    font-variant-numeric:tabular-nums; white-space:nowrap;
   }
-  @container (max-width: 260px) {
-    #matsudaya-service-hub .mh-weather:has(.mh-progress-clock) .mh-weather-item { padding-inline:3px; gap:2px; }
+  @container (max-width:850px) {
+    #matsudaya-service-hub .mh-date-heading:has(.mh-progress-clock:not([hidden])) + .mh-weather .mh-weather-place { display:none; }
+  }
+  @media(max-width:380px) {
+    #matsudaya-service-hub :is(.mh-progress-clock,.mh-room-clock) { margin-inline-start:0; font-size:11px; }
   }
   #matsudaya-service-hub .mh-weather-place { margin-inline-end: 3px; color: var(--sub); font-size: 13px; }
   #matsudaya-service-hub .mh-weather-item {
@@ -1387,7 +1389,7 @@
   </main>
 </div>
 
-<script src="./service-hub.js?v=header-review-4"></script>
+<script src="./service-hub.js?v=dateclock-review-5"></script>
 
 </body>
 </html>
