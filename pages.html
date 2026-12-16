@@ -62,7 +62,6 @@
   #matsudaya-status-design .msd-steps .msd-meta {font:inherit;color:inherit;white-space:nowrap}
   #matsudaya-status-design .msd-steps .msd-field[data-state="done"] {background:#e5f3eb;color:#155337;border-color:#569073}
   #matsudaya-status-design .msd-steps .msd-field:disabled {background:#f1f2ef;color:#525b57;border-color:#ccd3ce;opacity:1}
-  #matsudaya-status-design .msd-steps h4 {margin:6px 0;display:flex;justify-content:space-between}
   #matsudaya-status-design .msd-steps [data-step-count] {font-variant-numeric:tabular-nums}
 </style>
 </head>
@@ -715,7 +714,14 @@
   #matsudaya-status-design .msd-note-actions { display: flex; justify-content: flex-end; gap: 8px; }
   #matsudaya-status-design .msd-detail-section { border-block-start: 1px solid var(--msd-line); padding-block-start: 8px; margin-block-start: 10px; }
   #matsudaya-status-design .msd-detail-section h4 { margin: 0 0 5px; font-size: 15px; }
+  #matsudaya-status-design .msd-steps h4 {display:flex;justify-content:space-between;margin:0 0 5px}
   #matsudaya-status-design .msd-checks { margin-block-end: 8px; }
+  @media (min-width:686px) and (min-height:630px) {
+    #matsudaya-status-design .msd-steps {padding-block-start:clamp(8px, 100vh - 636px, 14px)}
+    #matsudaya-status-design .msd-steps h4 {margin:clamp(9px, 100vh - 626px, 16px) 0 10px}
+    #matsudaya-status-design .msd-steps .msd-checks {row-gap:10px;margin-block-end:16px}
+    #matsudaya-status-design .msd-steps .msd-field {min-block-size:clamp(44px, 100vh - 597px, 48px)}
+  }
   #matsudaya-status-design .msd-check { display: flex; align-items: center; gap: 8px; font-size: 14px; white-space: nowrap; padding-inline: 9px 5px; }
   @container msd-room-detail (max-width: 254px) {
     #matsudaya-status-design .msd-check {
