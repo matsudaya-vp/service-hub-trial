@@ -2023,10 +2023,25 @@ function createRoomInspection(root, openInspection) {
     </button></li>`;
   }
 
+  function updateInspectionSteps(room) {
+    const counter = details.querySelector('[data-step-count]');
+    if (!counter) return;
+    const count = (room.checks ?? []).filter((checked, index) =>
+      pendingChecks.get(room.number + ':' + index)?.value ?? checked).length;
+    counter.textContent = count + ' / 4';
+    const visible = displayedRoom(room);
+    for (const key of ['pre', 'post']) {
+      const button = details.querySelector('[data-field="' + key + '"]');
+      const locked = key === 'post' && !canSelectPost(room);
+      button.disabled = locked;
+      button.dataset.state = locked ? 'locked' : visible[key] ? 'done' : 'ready';
+      button.lastElementChild.textContent = locked ? '残り' + (4 - count) + '項目'
+        : (visible[key] ? '✓ ' + visible[key] : '担当者を選択') + '  ›';
+    }
+  }
+
   function detail(room) {
     const venue = String(room.venue ?? '').trim();
-    const registeredPre = room.pre ? `<span class="msd-person"><span aria-hidden="true">✓ </span>${safe(room.pre)}</span>` : '未登録';
-    const registeredPost = room.post ? person(room.post, false) : `<span${needsPost(room) ? ' class="msd-tag msd-wait"' : ''}>未登録</span>`;
     const field = (key, value) => `<button class="msd-field cursor-interaction" type="button" data-field="${key}"${(key === 'summary' && !fields.summary.choices.length) || (key === 'post' && !canSelectPost(room)) ? ' disabled' : ''}>
       <span class="msd-meta">${fields[key].name}</span><span>${value}</span></button>`;
     const stayControls = administratorView ?
@@ -2043,11 +2058,11 @@ function createRoomInspection(root, openInspection) {
         ${field('summary', safe(room.summary || '—'))}
         <div class="msd-note"><div><span class="msd-meta">備考</span><p data-room-note-text></p></div><button type="button" class="mh-home-pencil" data-note-edit aria-label="備考を編集"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 4 4M4 20l1-5L16 4a2.8 2.8 0 0 1 4 4L9 19z"/></svg></button></div>
       </div>
-      <div class="msd-detail-section"><h4>点検項目</h4><ul class="msd-checks">
+      <div class="msd-detail-section msd-steps">${field('pre', '')}<h4>点検項目 <span data-step-count></span></h4><ul class="msd-checks">
         ${checklist.map((item, index) => `<li><label class="msd-check cursor-interaction">
           <input type="checkbox" data-check="${index}"${room.checks?.[index] ? ' checked' : ''}>${item}</label></li>`).join('')}
       </ul>
-      <div class="msd-detail-grid">${field('pre', registeredPre)}${field('post', registeredPost)}</div></div>`;
+      ${field('post', '')}</div>`;
   }
 
   root.innerHTML = `
@@ -2726,7 +2741,7 @@ const panes=root.querySelector('.msd-panes');
       syncAfterWake();
       if (edit.post) { showFloor(activeFloor,selected.number); renderMap(); }
       if (selected===room && !waitingDay) {
-        details.querySelector('[data-field="post"]').disabled=!canSelectPost(room);
+        updateInspectionSteps(room);
         for (const input of details.querySelectorAll('[data-check]')) {
           const index=Number(input.dataset.check);
           input.checked=pendingChecks.get(room.number+':'+index)?.value ?? room.checks[index];
@@ -2825,6 +2840,7 @@ const panes=root.querySelector('.msd-panes');
       return;
     }
     details.innerHTML = detail(displayedRoom(room));
+    updateInspectionSteps(room);
     if(quick.keep(room.number)){
       const checks=details.querySelector('.msd-checks');
       if(checks)details.querySelector('.msd-detail-head').after(checks.closest('.msd-detail-section'));
@@ -2881,7 +2897,7 @@ const panes=root.querySelector('.msd-panes');
       const index = Number(event.target.dataset.check);
       const room = selected;
       queueInspectionCheck(room, index, event.target.checked);
-      details.querySelector('[data-field="post"]').disabled = !canSelectPost(room);
+      updateInspectionSteps(room);
       return;
     }
     if (!event.target.matches('[data-arrival], [data-departure]')) return;

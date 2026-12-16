@@ -53,7 +53,18 @@
     .mh-shift-tools {display:flex;align-items:center;gap:6px;max-width:100%;min-width:0}
     .mh-shift-tools [data-shift-updated] {font-size:12px;white-space:nowrap}
     .mh-shift-tools [data-shift-update] {flex:none}
-  [data-completion][aria-invalid=true]{outline:3px solid #bd321e}</style>
+  [data-completion][aria-invalid=true]{outline:3px solid #bd321e}
+  #matsudaya-status-design .msd-steps .msd-field {
+    display:flex; width:100%; align-items:center; justify-content:space-between;
+    padding:6px 12px; gap:8px; font-size:16px; font-weight:700;
+    background:#fff5d9; border-color:#be8934; color:#704300;
+  }
+  #matsudaya-status-design .msd-steps .msd-meta {font:inherit;color:inherit;white-space:nowrap}
+  #matsudaya-status-design .msd-steps .msd-field[data-state="done"] {background:#e5f3eb;color:#155337;border-color:#569073}
+  #matsudaya-status-design .msd-steps .msd-field:disabled {background:#f1f2ef;color:#525b57;border-color:#ccd3ce;opacity:1}
+  #matsudaya-status-design .msd-steps h4 {margin:6px 0;display:flex;justify-content:space-between}
+  #matsudaya-status-design .msd-steps [data-step-count] {font-variant-numeric:tabular-nums}
+</style>
 </head>
 <body>
 <style>
@@ -1388,7 +1399,7 @@
   </main>
 </div>
 
-<script src="./service-hub.js?v=room-summary-11"></script>
+<script src="./service-hub.js?v=room-steps-12"></script>
 
 </body>
 </html>
