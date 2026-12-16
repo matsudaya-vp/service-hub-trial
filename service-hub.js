@@ -423,6 +423,15 @@ async function loadHubForecast() {
 }
 
 
+function progressNextDay(schedule){
+  const {today,tomorrow,reopening,modes}=schedule;
+  if(modes[tomorrow]!=='closed'||!(reopening>tomorrow)||modes[reopening]==='closed'){
+    return {date:tomorrow,label:'明日'};
+  }
+  const days=(Date.parse(reopening)-Date.parse(today))/86400000;
+  return {date:reopening,label:days===2?'明後日':Number(reopening.slice(5,7))+'/'+Number(reopening.slice(8))};
+}
+
 function mountHubDateBand(header, title, date = hubDemoToday) {
   const band = document.getElementById('mh-date-band-template').content.firstElementChild.cloneNode(true);
   if(['ホーム','担当・進捗','客室点検'].includes(title)){
@@ -560,12 +569,12 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
     const {schedule} = snapshot;
     const history = schedule?.history;
     const mode = schedule?.modes[snapshot.date];
-    const labels = [schedule && schedule.previous !== schedule.yesterday ? "前営業日" : "昨日","本日","明日"];
+    const labels = [schedule && schedule.previous !== schedule.yesterday ? "前営業日" : "昨日","本日",schedule?progressNextDay(schedule).label:"明日"];
     const label = labels[index] ?? (snapshot.date === history?.first ? "休館初日" : snapshot.date === schedule?.reopening ? "営業再開日" : "対象日");
     const shortDate = date=>new Intl.DateTimeFormat("ja-JP",{timeZone:"Asia/Tokyo",month:"numeric",day:"numeric",weekday:"short"}).format(new Date(date+"T12:00:00+09:00"));
     setHubDate(targetDate, snapshot.date);
     const context = element.querySelector('.ap-date-context');
-    context.textContent = mode === 'closed' ? '休館日・業務なし' : index < 0 ? label : '';
+    context.textContent = mode === 'closed' ? '休館日・業務なし' : index === 2 && snapshot.date !== schedule?.tomorrow && schedule ? '営業再開日' : index < 0 ? label : '';
     context.hidden = !context.textContent;
     element.querySelector(".ap-days").innerHTML = snapshot.dates.map((date,index) =>
       '<button type="button" data-overview-day="' + date + '" aria-pressed="' + (date === snapshot.date) + '">' + labels[index] + '</button>').join("");
@@ -1457,7 +1466,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
  }
  function renderOverview(){
   const schedule=businessSchedule;
-  const dates=schedule?[schedule.previous,schedule.today,schedule.tomorrow]:overviewDates();
+  const dates=schedule?[schedule.previous,schedule.today,progressNextDay(schedule).date]:overviewDates();
   const snapshot={date:state.date,dates,schedule,tasks,assignments:state.draft,completion:state.completion,attendance:state.attendance,notes:state.notes,handover:state.handover};
   if(overviewUI&&main.contains(overviewUI.element)){overviewUI.update(snapshot);return;}
   overviewUI=window.mountAssignmentOverview(main,snapshot,{
