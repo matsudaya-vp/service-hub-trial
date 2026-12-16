@@ -188,6 +188,23 @@
     min-height: 54px;
     padding: 12px var(--mh-header-end) 12px var(--mh-date-gutter);
   }
+  #matsudaya-service-hub [data-mh-page="客室点検"] .mh-date-band-main {
+    flex-wrap:nowrap; gap:8px; padding-inline-end:14px;
+  }
+  #matsudaya-service-hub [data-mh-page="客室点検"] .mh-date-heading {
+    max-inline-size:calc(100% - 110px);
+  }
+  #matsudaya-service-hub .mh-room-status-slot {
+    flex:1 0 102px; min-width:0; position:relative;
+  }
+  #matsudaya-service-hub [data-room-sync] {
+    position:absolute; right:0; top:0; transform:translateY(-50%); box-sizing:border-box;
+    margin:0 0 0 auto; min-inline-size:0; width:fit-content;
+    max-inline-size:100%; max-block-size:44px;
+    overflow:auto; overflow-wrap:anywhere; font:600 14px/17px system-ui,sans-serif;
+    border-radius:6px; text-align:right;
+  }
+  #matsudaya-service-hub[data-phone] [data-room-sync] {font-size:12px}
   #matsudaya-service-hub .mh-date-heading {
     display: grid;
     grid-template-columns: var(--mh-date-title-width) minmax(0, 1fr);
@@ -718,8 +735,8 @@
   #matsudaya-status-design .msd-checks { margin-block-end: 8px; }
   @media (min-width:686px) and (min-height:630px) {
     #matsudaya-status-design .msd-steps {padding-block-start:clamp(8px, 100vh - 636px, 14px)}
-    #matsudaya-status-design .msd-steps h4 {margin:clamp(9px, 100vh - 626px, 16px) 0 10px}
-    #matsudaya-status-design .msd-steps .msd-checks {row-gap:10px;margin-block-end:16px}
+    #matsudaya-status-design .msd-steps h4 {margin:clamp(9px, 100vh - 632px, 21px) 0 11px}
+    #matsudaya-status-design .msd-steps .msd-checks {row-gap:10px;margin-block-end:clamp(16px, 100vh - 634px, 21px)}
     #matsudaya-status-design .msd-steps .msd-field {min-block-size:clamp(44px, 100vh - 597px, 48px)}
   }
   #matsudaya-status-design .msd-check { display: flex; align-items: center; gap: 8px; font-size: 14px; white-space: nowrap; padding-inline: 9px 5px; }
@@ -1405,7 +1422,7 @@
   </main>
 </div>
 
-<script src="./service-hub.js?v=room-steps-12"></script>
+<script src="./service-hub.js?v=room-status-13"></script>
 
 </body>
 </html>

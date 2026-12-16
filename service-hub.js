@@ -434,6 +434,15 @@ function mountHubDateBand(header, title, date = hubDemoToday) {
   renderHubForecast(band);
   band.querySelector('.mh-page-name').textContent = title;
   setHubDate(band.querySelector('.mh-target-date'), date);
+  if(title==='客室点検'){
+    const status=header.parentElement.querySelector('[data-room-sync]');
+    if(status){
+      const slot=document.createElement('div');
+      slot.className='mh-room-status-slot';
+      slot.append(status);
+      band.querySelector('.mh-weather').replaceWith(slot);
+    }
+  }
   header.prepend(band);
   return band;
 }
@@ -2069,7 +2078,7 @@ function createRoomInspection(root, openInspection) {
         <section data-page-panel="inspection" aria-label="客室点検">
         <header class="mh-date-band" data-mh-page="客室点検"></header>
         <button type="button" class="msd-phone-back" hidden>‹ 客室一覧へ</button>
-        <p data-room-sync role="status" style="margin:5px 14px"></p><div class="msd-panes" hidden>
+        <p data-room-sync role="status"></p><div class="msd-panes" hidden>
           <div class="msd-list" aria-label="客室一覧">
             <div class="msd-list-top">
               <div class="msd-floors" role="group" aria-label="表示する階">
@@ -2145,8 +2154,7 @@ function createRoomInspection(root, openInspection) {
 
   const syncText = root.querySelector('[data-room-sync]');
   const retries = document.createElement('div');
-  syncText.after(retries);
-  syncText.style.cssText='position:sticky;top:0;z-index:3;background:#fffdf9;margin:0;font-size:14px;font-weight:600';
+  root.querySelector('.msd-panes').before(retries);
   syncText.addEventListener('click',()=>{if(failedEdits.size) retries.scrollIntoView({block:'center'});});
   const failedEdits = new Map();
   let pendingLoad;
@@ -2527,8 +2535,17 @@ function createRoomInspection(root, openInspection) {
   }
 const panes=root.querySelector('.msd-panes');
   const roomToday=meetingConnection.today;
-  let savedLabel='', waitingDay=false, dayTimer;
+  let savedTimer, savedLabel='', waitingDay=false, dayTimer;
   function paintStatus(message,kind='waiting'){
+    clearTimeout(savedTimer);
+    if(kind==='saved' && message && message===savedLabel){
+      savedTimer=setTimeout(()=>{
+        if(syncText.textContent===message && savedLabel===message){
+          savedLabel='';
+          paintStatus('','saved');
+        }
+      },3500);
+    }
     syncText.textContent=message;
     const [fg,bg]={waiting:['#684000','#fff2ce'],error:['#952516','#ffe8df'],
       saved:['#135336','#e5f4e9'],pending:['#174b82','#e7f1ff']}[kind];
