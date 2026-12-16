@@ -2060,7 +2060,7 @@ function createRoomInspection(root, openInspection) {
       <p class="msd-room-meta"><span>担当 <strong>${safe(room.assignee || '—')}</strong></span>${venue ? `<span>会場 <strong>${safe(venue)}</strong></span>` : ''}${administratorView ? statusLabel(room) : ''}</p>
       <div class="msd-guest-info"><dl>
         <div><dt class="msd-meta">芳名</dt><dd class="msd-guest-name">${safe(guestDisplayName(room.guestName)) || '—'}</dd>
-          ${room.reading ? `<dd class="msd-meta">${safe(room.reading)}</dd>` : ''}</div>
+          <dd class="msd-meta">${String(room.reading ?? "").trim() ? safe(room.reading) : "&nbsp;"}</dd></div>
         <div><dt class="msd-meta">人数</dt><dd class="msd-guest-count">${safe(room.guests || '—')}</dd></div>
       </dl></div>
       <div class="msd-detail-section">
