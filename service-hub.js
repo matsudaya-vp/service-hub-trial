@@ -1984,11 +1984,10 @@ function createRoomInspection(root, openInspection) {
   }
   const checklist = ['忘れ物・金庫', '茶器洗浄', '備品補充', 'クローゼット'];
   const staff = ['佐倉', '森下', '白石', '藤野', '水原', '小森'];
-  const summaries = ['確認済', '部屋の臭い', '忘れ物あり', '備品破損あり', '出発前 ※引継済', 'その他 ※連絡済', '滞在', '滞在 ※掃除不要', '会食場', '備品貸出 ※要回収', '予備部屋', '緊急時用', '使用不可'];
   const fields = {
     pre: { name: '事前点検', choices: staff },
     post: { name: '出発後確認', choices: staff },
-    summary: { name: '摘要', choices: summaries }
+    summary: { name: '摘要', choices: [] }
   };
   const floorOptions = ['all', ...floorRooms.map((_, index) => String(index + 1))];
   const needsPost = room => hasDeparted(room) && !room.post;
@@ -2028,7 +2027,7 @@ function createRoomInspection(root, openInspection) {
     const venue = String(room.venue ?? '').trim();
     const registeredPre = room.pre ? `<span class="msd-person"><span aria-hidden="true">✓ </span>${safe(room.pre)}</span>` : '未登録';
     const registeredPost = room.post ? person(room.post, false) : `<span${needsPost(room) ? ' class="msd-tag msd-wait"' : ''}>未登録</span>`;
-    const field = (key, value) => `<button class="msd-field cursor-interaction" type="button" data-field="${key}"${key === 'summary' || (key === 'post' && !canSelectPost(room)) ? ' disabled' : ''}>
+    const field = (key, value) => `<button class="msd-field cursor-interaction" type="button" data-field="${key}"${(key === 'summary' && !fields.summary.choices.length) || (key === 'post' && !canSelectPost(room)) ? ' disabled' : ''}>
       <span class="msd-meta">${fields[key].name}</span><span>${value}</span></button>`;
     const stayControls = administratorView ?
       `<label class="msd-stay-control"><input type="checkbox" data-arrival${hasArrived(room) ? ' checked' : ''}>到着</label>
@@ -2164,6 +2163,7 @@ function createRoomInspection(root, openInspection) {
     version = snapshot.version;
     fullRoomVersion = snapshot.version;
     lastFullRoomRead = Date.now();
+    fields.summary.choices = snapshot.summaryChoices || [];
     fields.pre.choices = snapshot.inspectorChoices;
     fields.post.choices = snapshot.confirmationChoices;
     date = snapshot.date;
@@ -2275,6 +2275,7 @@ function createRoomInspection(root, openInspection) {
       if (!snapshot.unchanged) {
         requireCurrent(snapshot);
         const sameRooms = snapshot.date === date &&
+          JSON.stringify(snapshot.summaryChoices || []) === JSON.stringify(fields.summary.choices) &&
           JSON.stringify(snapshot.inspectorChoices) === JSON.stringify(fields.pre.choices) &&
           JSON.stringify(snapshot.confirmationChoices) === JSON.stringify(fields.post.choices) &&
           snapshot.rooms.length === allRooms.length && snapshot.rooms.every(incoming => {
@@ -2312,7 +2313,7 @@ function createRoomInspection(root, openInspection) {
   // Trial: the server still checks its version under lock. Only rebase after a
   // fresh read proves that the stay and the fields involved are unchanged.
   const roomIdentity = room => JSON.stringify([room.guestName,room.reading,room.guests,room.summary]);
-  const fieldLabel = {inspection:'点検',pre:'事前点検',note:'備考',arrived:'到着',departed:'出発'};
+  const fieldLabel = {summary:'摘要',inspection:'点検',pre:'事前点検',note:'備考',arrived:'到着',departed:'出発'};
   const journalPrefix = 'mh-room-outbox-trial-v1:';
   const journalWrites = new Map();
   const wait = ms => new Promise(resolve => setTimeout(resolve,ms));
@@ -2454,12 +2455,15 @@ function createRoomInspection(root, openInspection) {
   const editSource=crypto.randomUUID();
   let editOrder=0;
   function newJob(room,field) {
-    return {order:++editOrder,source:editSource,id:journalPrefix+Array.from(crypto.getRandomValues(new Uint8Array(16))).join('-'),stay:roomIdentity(room),
+    return {order:++editOrder,source:editSource,id:journalPrefix+Array.from(crypto.getRandomValues(new Uint8Array(16))).join('-'),stay:roomIdentity(displayedRoom(room)),
       edit:{room:room.number,field,date,version}};
   }
   function compareJob(job,room,day) {
     const e = job.edit;
-    if (day!==e.date || !room || roomIdentity(room)!==job.stay) return 'conflict';
+    if (day!==e.date || !room) return 'conflict';
+    // A successful summary edit changes the stay fingerprint itself.
+    const original = e.field==='summary' && room.summary===e.value ? {...room,summary:e.previous} : room;
+    if (roomIdentity(original)!==job.stay) return 'conflict';
     if (e.field!=='inspection') {
       if (room[e.field]===e.value) return 'saved';
       return room[e.field]===e.previous ? 'safe' : 'conflict';
@@ -2627,6 +2631,10 @@ const panes=root.querySelector('.msd-panes');
         if (verify && e.checks) edit.checks=e.checks.filter(c=>room.checks[c.index]!==c.value);
         if (verify && e.post && room.post===e.post.value) delete edit.post;
         const result=await run('saveServiceHubTrial',edit);
+        if(e.field==='summary' && (result?.date!==e.date ||
+            result.rooms?.find(r=>r.number===e.room)?.summary!==e.value)){
+          throw Object.assign(Error('摘要の保存結果を確認できません。'),{receipt:true});
+        }
         if(e.field==='inspection' && (result?.date!==e.date || !Array.isArray(result.checks) ||
             !e.checks.every(c=>result.checks[c.index]===c.value) || (e.post && result.post!==e.post.value))){
           throw Object.assign(Error('保存結果の照合に失敗しました。'),{receipt:true});
