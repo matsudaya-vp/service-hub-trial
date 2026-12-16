@@ -730,10 +730,11 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
      (editPrefetch.at===undefined||Date.now()-editPrefetch.at<15000)){
     return editPrefetch.promise.then(data=>structuredClone(data));
   }
-  const entry={date,identity};
+  const entry={date,identity,preview:identity===editPrefetch?.identity?editPrefetch.preview:null};
   if(editReads.size>=3)editReads.delete(editReads.keys().next().value); editReads.set(date,entry);
   entry.promise=meetingConnection.request('load',{date,scope:'edit'}).then(data=>{
     entry.at=Date.now();
+    entry.preview={at:entry.at,data};
     return data;
   }).catch(error=>{
    if(editReads.get(date)===entry)editReads.delete(date);
@@ -896,8 +897,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
     progressRequests.delete(payload.date);
    }
    if(action!=='load')return result;
-   const attendance=[...result.attendance.slice(0,4),...(result.halfDay??[[],[]]),result.attendance[4]];
-   const normalized={...result,attendance,attendanceRegistered:attendance.some(list=>list.length>0)};
+   const normalized=normalizeLoaded(result);
    if(payload.scope!=='progress') records[payload.date]=normalized;
    return normalized;
   } finally {
@@ -959,6 +959,10 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   alert.textContent=error?.message||'通信に失敗しました。再度お試しください。';
   (main.querySelector('.aw-edit-body')??main).prepend(alert);
  }
+ function normalizeLoaded(result){
+  const attendance=[...result.attendance.slice(0,4),...(result.halfDay??[[],[]]),result.attendance[4]];
+  return {...result,attendance,attendanceRegistered:attendance.some(list=>list.length>0)};
+ }
  async function connect(date,intent='assign'){
   clearTimeout(progressTimer);
   busy=true;
@@ -973,8 +977,12 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   tasks = (checkout?checkoutTasks:allTasks).filter(task=>!allowed || allowed.includes(task.id));
   if(checkout)tasks=tasks.map(task=>task.id.startsWith('task-')?{...task,group:'ミーティング前の業務'}:task);
   const scope=intent==='view'?'progress':monitor?undefined:'edit';
-  return request('load',{date,scope,reuse:intent==='view'}).then(result=>{
-    if ((intent==='assign'||intent==='edit') && !result.attendanceRegistered && root.closest('[data-screen]').hidden===false) {
+  const cached=scope==='edit'?editReads.get(date):scope==='progress'?progressCache.get(date):null;
+  const preview=scope==='edit'?cached?.preview:cached;
+  const identity=meetingConnection.registration()?.session;
+  const canPreview=identity && cached?.identity===identity && preview?.at && Date.now()-preview.at<300000;
+  function display(result,previewOnly=false){
+    if(!previewOnly && (intent==='assign'||intent==='edit') && !result.attendanceRegistered && root.closest('[data-screen]').hidden===false) {
       finishBusy();
       openEntry('attendance','attendance',date);
       return;
@@ -1010,6 +1018,13 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
     if(checkpoint && checkpoint.revision===revision&&checkpoint.step<units.length){
       Object.assign(state,{step:checkpoint.step,view:checkpoint.view,directReview:checkpoint.directReview,draft:structuredClone(checkpoint.assignments)});
     }
+    if(previewOnly){
+      busy=false;
+      render();
+      main.inert=headerActions.inert=true;
+      headerActions.textContent='最新データを確認中…';
+      return;
+    }
     finishBusy();
     render();
     if(view==='attendance'&&!state.attendanceRegistered&&date>availableDates()[0]){
@@ -1017,7 +1032,26 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
     }
     scheduleProgressRead();
     return true;
-  }).catch(error=>{
+  }
+  if(canPreview && scope==='edit' && Date.now()-preview.at>=15000){
+    // Never allow edits against a stale revision. Restore live state before awaiting I/O.
+    const saved={state,target,activeShift,revision,savedInput,tasks,units,people:data.people,front:data.front};
+    try{
+      tasks=tasks.map(t=>({...t}));
+      display(normalizeLoaded(structuredClone(preview.data)),true);
+    }catch{busy=true;render();}
+    finally{
+      ({state,target,activeShift,revision,savedInput,tasks,units}=saved);
+      data.people=saved.people;data.front=saved.front;busy=true;
+    }
+  }
+  if(canPreview && scope==='progress' && Date.now()-preview.at>=15000){
+    display(normalizeLoaded(structuredClone(preview.data)));
+    nextProgressAt=0;
+    scheduleProgressRead();
+    return true;
+  }
+  return request('load',{date,scope,reuse:intent==='view'}).then(result=>display(result)).catch(error=>{
     showError(error);
     if(error.network && intent==='view'){
       const retry=main.querySelector('.aw-error');
@@ -3590,28 +3624,70 @@ const panes=root.querySelector('.msd-panes');
     openedShiftMode=mode;
     void loadShiftSchedule(id);
   }
+  function shiftIdle(){
+    return hubNetwork.available()&&!serviceWorkflow.isBusy()&&!roomInspection.hasPending()&&
+      !navigator.connection?.saveData&&!navigator.scheduling?.isInputPending?.();
+  }
+  let warmTimer;
+  function scheduleWarm(delay=1200){
+    clearTimeout(warmTimer);
+    if(!document.hidden&&!navigator.connection?.saveData)warmTimer=setTimeout(warmShiftCache,delay);
+  }
+  function prepareShift(snapshot){
+    if(!snapshot.result.sheet||snapshot.preparing)return;
+    const today=meetingConnection.today();
+    if(snapshot.table&&snapshot.builtFor===today)return;
+    const chunks=shiftRows(snapshot.result,today);
+    snapshot.preparing=true;
+    function step(){
+      if(!shiftIdle()){snapshot.preparing=false;scheduleWarm();return;}
+      if((snapshot.table&&snapshot.builtFor===today)||shiftCache.get(snapshot.result.sheet.id)!==snapshot){
+        snapshot.preparing=false;return;
+      }
+      const until=performance.now()+4;
+      try{
+        do{
+          const part=chunks.next();
+          if(part.done){
+            snapshot.table=part.value;snapshot.builtFor=today;snapshot.preparing=false;return;
+          }
+        }while(performance.now()<until);
+        idle(step);
+      }catch{snapshot.preparing=false;}
+    }
+    function idle(fn){if(window.requestIdleCallback)window.requestIdleCallback(fn);else setTimeout(fn,40);}
+    idle(step);
+  }
   async function warmShiftCache(){
-    if(warmingShifts||!hubNetwork.available()||serviceWorkflow.isBusy()||roomInspection.hasPending()||navigator.connection?.saveData||!await pagesConnection.isConnected())return;
     if(warmingShifts)return;
+    if(!shiftIdle()){scheduleWarm();return;}
     warmingShifts=true;
     try{
+      if(!await pagesConnection.isConnected())return;
+      if(!shiftIdle()){scheduleWarm();return;}
       if(!shiftMonths.length)await fetchShiftSnapshot(null);
       const ids=new Set([defaultShiftId(),shiftMonths.find(item=>item.name==='シフト')?.id,...shiftMonths.map(item=>item.id)]);
       for(const id of ids){
-        if(!hubNetwork.available()||serviceWorkflow.isBusy()||roomInspection.hasPending())break;
-        if(id==null||isShiftFresh(id,shiftCache.get(id)))continue;
+        if(!shiftIdle()){scheduleWarm();break;}
+        if(id==null)continue;
+        const priority=id===defaultShiftId()||id===activeSheet;
+        if(isShiftFresh(id,shiftCache.get(id))){
+          if(priority)prepareShift(shiftCache.get(id));
+          continue;
+        }
         try{
           const snapshot=await fetchShiftSnapshot(id);
+          if(priority)prepareShift(snapshot);
           if(!shiftScreen.hidden&&activeSheet===id)showShiftSnapshot(snapshot);
         }catch(error){if(error.accessDenied||error.network)break;}
       }
     }catch{}finally{warmingShifts=false;}
   }
   shiftUpdate.addEventListener('click',()=>{if(activeSheet!==null)void loadShiftSchedule(activeSheet,true);});
-  let warmTimer;
-  window.addEventListener('mh-reconnected',()=>{clearTimeout(warmTimer);warmTimer=setTimeout(warmShiftCache,6000);});
-  window.setTimeout(warmShiftCache,2000);
-  window.setInterval(warmShiftCache,60000);
+  window.addEventListener('mh-reconnected',()=>scheduleWarm(3800));
+  scheduleWarm(2000);
+  // Offset regular checks from the 30-second home refresh.
+  window.setTimeout(()=>{void warmShiftCache();window.setInterval(warmShiftCache,60000);},71000);
   function showShiftSnapshot(snapshot){
     const {result}=snapshot;
     activeSheet=result.sheet?.id ?? null;
@@ -3653,6 +3729,12 @@ const panes=root.querySelector('.msd-panes');
     shiftTable.scrollTop=top;
   }
   function buildShiftTable(result,today){
+    const chunks=shiftRows(result,today);
+    let part;
+    do{part=chunks.next();}while(!part.done);
+    return part.value;
+  }
+  function* shiftRows(result,today){
       const name=result.months.find(item=>item.id===result.sheet.id)?.name||'';
       const monthTab=/^[0-9]{2}'[0-9]{1,2}(月|s)$/.test(name);
       const table=document.createElement('table');
@@ -3693,7 +3775,7 @@ const panes=root.querySelector('.msd-panes');
       const canvas=document.createElement('canvas').getContext('2d');
       if(canvas)canvas.font='13px '+getComputedStyle(shiftTable).fontFamily;
       const textWidths=new Map();
-      visibleRows.forEach(index=>{
+      for(const index of visibleRows){
         const tr=(index<frozenRows?head:body).insertRow();
         if(index>=frozenRows && visibleColumns.every(col=>!mergedCells.has(index+':'+col) && !String(rows[index][col] ?? '').trim())) {
           tr.className='shift-empty-row';
@@ -3726,7 +3808,8 @@ const panes=root.querySelector('.msd-panes');
           }
           tr.append(cell);
         });
-      });
+        yield;
+      }
       return table;
   }
   let pendingScreen;
