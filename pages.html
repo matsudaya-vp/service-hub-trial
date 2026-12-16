@@ -645,7 +645,11 @@
     white-space: nowrap;
   }
 
-  #matsudaya-status-design .msd-room-status { background: var(--msd-state-fill); color: var(--msd-state-ink); padding: 1.6px 5.6px; border-radius: 4px; font-size: 11.2px; }
+  #matsudaya-status-design .msd-room-status { background: var(--msd-state-fill); color: var(--msd-state-ink);
+    display: inline-flex; align-items: center; justify-content: center;
+    min-block-size: 20px; padding: 1px 5.6px 0; vertical-align: middle;
+    border-radius: 4px; font-size: 11.2px; line-height: 1.25;
+  }
   #matsudaya-status-design .msd-wait { background: var(--msd-wait-bg); color: var(--msd-wait-ink); }
   #matsudaya-status-design .msd-mobile-label { display: none; color: var(--msd-muted); font-size: 13px; }
 
