@@ -1181,8 +1181,16 @@
 #assignee-wizard[data-mode=overview] .ap-app {min-height:0;}
 #assignee-wizard[data-mode=overview] .ap-summary {display:flex;align-items:center;gap:8px;margin-inline-end:auto;min-height:36px;}
 #assignee-wizard[data-mode=overview] .ap-summary strong {color:var(--ap-header-accent);font-size:17px;font-variant-numeric:tabular-nums;white-space:nowrap;}
-#assignee-wizard[data-mode=overview] .ap-save-slot {position:relative;inline-size:5.25em;align-self:stretch;}
-#assignee-wizard[data-mode=overview] .ap-save-status {position:absolute;inset-block-start:8px;inset-inline-start:0;inline-size:max-content;max-inline-size:min(28ch,45vw);background:var(--page);font-size:13px;padding:2px 4px;overflow-wrap:anywhere;}
+#assignee-wizard .ap-header .mh-weather {position:relative}
+#assignee-wizard .ap-header .ap-save-slot {
+  position:absolute;right:0;top:50%;transform:translateY(-50%);width:100%;
+  max-height:44px;overflow:auto;text-align:right;font-size:13px;line-height:17px;overflow-wrap:anywhere;
+}
+#assignee-wizard .ap-header .ap-save-status:not(:empty) {
+  display:inline-block;padding:5px 8px;background:#e7f1ff;color:#174b82;border-radius:6px;
+}
+#assignee-wizard .ap-save-slot:has(small:not([hidden])) .ap-save-status {display:none}
+#assignee-wizard .ap-header .mh-weather:has(.ap-save-status:not(:empty),.ap-save-slot small:not([hidden])) > :not(.ap-save-slot) {visibility:hidden}
 #assignee-wizard[data-mode=overview] .ap-handoff-empty {margin-inline-start:12px;font-size:14px;font-weight:400;color:var(--ap-quiet);}
 #assignee-wizard[data-mode=overview] :is(.ap-layout,.ap-overview,.ap-pair) {display:grid;align-items:start;gap:12px;}
 #assignee-wizard[data-mode=overview] .ap-layout {margin-top:12px;}
@@ -1426,7 +1434,7 @@
   </main>
 </div>
 
-<script src="./service-hub.js?v=progress-reopen-16"></script>
+<script src="./service-hub.js?v=progress-days-17"></script>
 
 </body>
 </html>

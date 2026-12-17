@@ -423,13 +423,16 @@ async function loadHubForecast() {
 }
 
 
+function reopeningLabel({today,reopening}){
+  const days=(Date.parse(reopening)-Date.parse(today))/86400000;
+  return days===1?'明日':days===2?'明後日':days+'日後';
+}
 function progressNextDay(schedule){
   const {today,tomorrow,reopening,modes}=schedule;
   if(modes[tomorrow]!=='closed'||!(reopening>tomorrow)||modes[reopening]==='closed'){
     return {date:tomorrow,label:'明日'};
   }
-  const days=(Date.parse(reopening)-Date.parse(today))/86400000;
-  return {date:reopening,label:days===2?'明後日':Number(reopening.slice(5,7))+'/'+Number(reopening.slice(8))};
+  return {date:reopening,label:reopeningLabel(schedule)};
 }
 
 function mountHubDateBand(header, title, date = hubDemoToday) {
@@ -486,6 +489,16 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
     '<p data-overview-error role="alert"></p><div class="ap-dialog-actions"><button type="button" data-overview-cancel>キャンセル</button><button class="ap-save-text">保存</button></div></form></dialog></div>';
   const element = host.querySelector(".ap-app");
   const band = mountHubDateBand(element.querySelector(".ap-header > .mh-date-band"), "担当・進捗", snapshot.date);
+  const slot=element.querySelector('.ap-save-slot');
+  band.querySelector('.mh-weather').append(slot);
+  const notice=slot.querySelector('#aw-completion-status');
+  let dismiss;
+  new MutationObserver(()=>{
+    clearTimeout(dismiss);
+    if(notice.textContent==='保存済')dismiss=setTimeout(()=>{
+      if(notice.textContent==='保存済')notice.textContent='';
+    },3500);
+  }).observe(notice,{childList:true});
   const targetDate = band.querySelector(".mh-target-date");
   const body = element.querySelector(".ap-body");
   const dialog = element.querySelector("dialog");
@@ -1188,11 +1201,16 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
  function showSync(){
    const hub=document.querySelector('#matsudaya-service-hub');
    const pane=hub.querySelector('.mh-main');
-   if(!stamp.isConnected)pane.prepend(stamp);
+   const slot=progressScreenActive && main.querySelector('.ap-save-slot');
+   const container=slot||pane;
+   if(stamp.parentElement!==container)container.append(stamp);
+   stamp.style.position=slot?'static':'fixed';
+   stamp.style.right='12px';stamp.style.bottom='10px';stamp.style.zIndex='4';
+   stamp.style.maxWidth=slot?'100%':'90vw';
    let n=0;
    try{n=progressKeys().length;}catch{progressWarning='端末保存を利用できません';}
    stamp.textContent=[progressWarning,n?'進捗 未確認 '+n+'件':''].filter(Boolean).join(' ｜ ');
-   stamp.hidden=!stamp.textContent;
+   stamp.hidden=!stamp.textContent || (!!completionWrites&&!progressWarning&&n<=completionWrites);
    stamp.style.display=stamp.hidden?'none':'block';
    stamp.style.background=n||progressWarning?'#fff2ce':'#eef5ef';
  }
@@ -1342,6 +1360,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
     note.textContent=error.message||'保存できませんでした。';
   }finally{
     completionWrites--;
+    showSync();
     box.disabled=false;
    if(current===state&&box.isConnected){
     note.textContent=completionWrites?'保存中… '+completionWrites+'件':
@@ -1482,6 +1501,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
       return result;
     }
   });
+  showSync();
  }
  function renderBoard(){
   const assignments=state.saved?.assignments ?? state.draft;
@@ -1543,20 +1563,20 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   ];
   const assign=[days[0],days[1]];
   if(plannedReopening){
-   const reopening={label:'営業再開日',day:'tomorrow',date:schedule.reopening};
+   const reopening={label:reopeningLabel(schedule),day:'tomorrow',date:schedule.reopening};
    if(schedule.modes[schedule.tomorrow]==='closed')assign[1]=reopening;
    else assign.push(reopening);
   }
   const section=(intent,title,options)=>`<section data-aw-entry="${intent}" aria-label="${title}の日付選択"><div class="aw-start-options">${options.map(({label,day,date})=>{
     const mode=schedule.modes[date];
-    const note=mode==='closed'?'休館日・業務なし':mode==='checkout'?(intent==='assign'?'休館日・朝の業務あり':'朝の業務あり'):mode==='reopen'&&label!=='営業再開日'?'営業再開':'';
+    const note=mode==='closed'?'休館日・業務なし':mode==='checkout'?(intent==='assign'?'休館日・朝の業務あり':'朝の業務あり'):(plannedReopening&&date===schedule.reopening)||mode==='reopen'?'営業再開日':'';
     const display=new Intl.DateTimeFormat('ja-JP',{timeZone:'Asia/Tokyo',month:'numeric',day:'numeric',weekday:'short'}).format(new Date(date+'T12:00:00+09:00'));
     return `<button type="button" data-start="${date}" data-start-day="${day}" data-intent="${intent}" aria-label="${title}、${label} ${date.replaceAll('-','/')}" ${intent!=='view'&&mode==='closed'?'disabled':''}><strong>${label}</strong><span>${display}</span>${note?`<small>${note}</small>`:''}</button>`;
   }).join('')}</div></section>`;
   const entry=currentEntry==='attendance'?section('attendance','出勤者',assign):section('assign','担当割り',assign);
   const saved=state.savedPickerDate;
   const isAttendance=currentEntry==='attendance';
-  const message=saved?`<div class="aw-actions aw-picker-result"><span class="aw-attendance-status" role="status">${saved===schedule.today?'本日':saved===schedule.reopening?'営業再開日':'明日'}の${isAttendance?'出勤者':'担当割り'}を保存しました</span>
+  const message=saved?`<div class="aw-actions aw-picker-result"><span class="aw-attendance-status" role="status">${saved===schedule.today?'本日':saved===schedule.reopening?reopeningLabel(schedule):'明日'}の${isAttendance?'出勤者':'担当割り'}を保存しました</span>
     <button type="button" data-action="${isAttendance?'assign-entry':'saved-progress-entry'}">${isAttendance?'担当割りへ':'担当・進捗へ'}</button></div>`:'';
   main.innerHTML=`<div class="aw-home" ${plannedReopening?'data-reopening':''}>${entry}</div>${message}`;
   if(!isAttendance){
