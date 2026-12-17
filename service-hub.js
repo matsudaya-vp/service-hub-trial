@@ -1515,7 +1515,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
  const tokyoDate=new Intl.DateTimeFormat('ja-JP',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'});
  function availableDates(){return [meetingConnection.today()];}
  let businessSchedule=null;
- const scheduleCacheMs=15000;
+ const scheduleCacheMs=3*60*1000;
  let scheduleRead;
  function loadBusinessSchedule(){
   const date=meetingConnection.today();
@@ -2286,18 +2286,36 @@ function createRoomInspection(root, openInspection) {
     if (!roomRead) roomRead = run('loadServiceHubTrial').finally(() => { roomRead = null; });
     return roomRead;
   }
-  function refreshMap() {
+  function knownRoomVersion() {
+    return ready && !offline && date === roomToday() && fullRoomVersion &&
+      Date.now() - lastFullRoomRead < FULL_ROOM_REFRESH_MS
+      ? {date, version:fullRoomVersion} : undefined;
+  }
+  function refreshMap(periodic = false) {
     if (busy || pendingChecks.size || inspectionWrites || pendingFields.size) return Promise.resolve();
     if (pendingLoad) return pendingLoad;
     if(checkDay()&&!savedLabel&&!failedEdits.size)paintStatus('客室データを読み込んでいます。','pending');
     const generation = writeGeneration;
-    pendingLoad = readRoomSnapshot().then(snapshot => {
+    const wakeAtStart = lastWake;
+    const known = periodic === true && !resumeNeeded && !failedEdits.size && !roomRead
+      ? knownRoomVersion() : undefined;
+    // Never share a version-only response with a writer expecting a full snapshot.
+    const read = known ? run('loadServiceHubTrial', known) : readRoomSnapshot();
+    pendingLoad = read.then(snapshot => {
       if (generation !== writeGeneration) {
         if (syncText.textContent === '客室データを読み込んでいます。') syncText.textContent = '';
         return false;
       }
       const recovered=offline;
-      applySnapshot(snapshot);
+      if (known && snapshot.unchanged) {
+        if (!checkDay() || date !== known.date) return false;
+        lastRoomRead = Date.now();
+        paintRoomTime();
+        mapTime.textContent = mapClock.format(new Date()) + ' 取得';
+      } else {
+        applySnapshot(snapshot);
+        if (wakeAtStart === lastWake && !document.hidden) resumeNeeded=false;
+      }
       connectionRestored();
       if(recovered) notifyHome();
       updateSaveStatus();
@@ -2353,8 +2371,7 @@ function createRoomInspection(root, openInspection) {
     const generation = writeGeneration;
     polling = true;
     try {
-      const known = Date.now() - lastFullRoomRead < FULL_ROOM_REFRESH_MS
-        ? {date, version:fullRoomVersion} : undefined;
+      const known = knownRoomVersion();
       const snapshot = await (roomRead ?? run('loadServiceHubTrial', known));
       if (generation !== writeGeneration || !canPollInspection()) return;
       if(!checkDay()){resumeNeeded=true;return;}
@@ -3202,10 +3219,10 @@ const panes=root.querySelector('.msd-panes');
     },
     hasPending(){return waitingDay||offline||inspectionWrites||pendingChecks.size||pendingLoad||polling;},
     syncStatus(){return offline ? '再接続中' : inspectionWrites || pendingChecks.size ? '保存中' : '取得できません';},
-    async loadPendingPost(today) {
+    async loadPendingPost(today, periodic) {
       if (inspectionWrites || pendingChecks.size) return null;
       if (!ready || date !== today || Date.now() - lastRoomRead >= 15000) {
-        if (!await refreshMap()) return null;
+        if (!await refreshMap(periodic)) return null;
       }
       return date === today ? allRooms.filter(needsPost).map(room => room.number) : null;
     }
@@ -3503,17 +3520,17 @@ const panes=root.querySelector('.msd-panes');
   let homeRoomDate,lastCountDay,homeRoomRequest=0;
   window.setInterval(()=>{
     if(document.hidden||homePage.hidden||hub.querySelector('dialog[open]')||serviceWorkflow.isBusy())return;
-    if(!roomInspection.hasPending())void refreshHomeRooms();
+    if(!roomInspection.hasPending())void refreshHomeRooms(true);
     if(meetingConnection.registration())void refreshMeetingHome();
   },30000);
-  async function refreshHomeRooms() {
+  async function refreshHomeRooms(periodic = false) {
     const today = meetingConnection.today();
     homeRoomDate = today;
     const seq=++homeRoomRequest;
     const count = hub.querySelector('[data-home-pending-count]');
     const list = hub.querySelector('[data-home-pending]');
     if(!count.textContent || today!==lastCountDay){count.textContent='確認中';list.replaceChildren();}
-    const pending = await roomInspection.loadPendingPost(today);
+    const pending = await roomInspection.loadPendingPost(today, periodic);
     if (homeRoomRequest!==seq || homePage.hidden || today !== meetingConnection.today()) return;
     lastCountDay=today;
     count.textContent = pending === null ? roomInspection.syncStatus() : `${pending.length}室`;
@@ -3695,18 +3712,17 @@ const panes=root.querySelector('.msd-panes');
       if(!await pagesConnection.isConnected())return;
       if(!shiftIdle()){scheduleWarm();return;}
       if(!shiftMonths.length)await fetchShiftSnapshot(null);
-      const ids=new Set([defaultShiftId(),shiftMonths.find(item=>item.name==='シフト')?.id,...shiftMonths.map(item=>item.id)]);
+      const ids=new Set([defaultShiftId(),activeSheet]);
       for(const id of ids){
         if(!shiftIdle()){scheduleWarm();break;}
         if(id==null)continue;
-        const priority=id===defaultShiftId()||id===activeSheet;
         if(isShiftFresh(id,shiftCache.get(id))){
-          if(priority)prepareShift(shiftCache.get(id));
+          prepareShift(shiftCache.get(id));
           continue;
         }
         try{
           const snapshot=await fetchShiftSnapshot(id);
-          if(priority)prepareShift(snapshot);
+          prepareShift(snapshot);
           if(!shiftScreen.hidden&&activeSheet===id)showShiftSnapshot(snapshot);
         }catch(error){if(error.accessDenied||error.network)break;}
       }
