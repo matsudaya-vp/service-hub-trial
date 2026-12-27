@@ -470,6 +470,15 @@ function handoverParts(raw){
   return match ? {text:raw.slice(0,match.index),stamp:match[1].slice(5,16)} : {text:raw,stamp:''};
 }
 
+function hasProgressAssignee(team) {
+  return [team?.main, team?.sub].some(name => !["", "ーー", "－－", "--", "未割当"].includes((name ?? "").trim()));
+}
+
+function progressCountText(tasks, assignments, completion) {
+  const tracked = tasks.filter(({id}) => Object.hasOwn(completion, id) && hasProgressAssignee(assignments?.[id]));
+  return "完了チェック " + tracked.filter(({id}) => completion[id]).length + " / " + tracked.length + "件";
+}
+
 window.mountAssignmentOverview = function (host, initial, hooks) {
   let snapshot = initial;
   let editing = null;
@@ -624,8 +633,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
       '<section><h3 class="ap-section-title">出勤者</h3><dl class="ap-shifts">' + shifts + '</dl></section></div>' +
       '<div class="ap-layout"><div class="ap-daily">' + taskTable() + '</div><div class="ap-floor-panel">' + floorTable() +
       '</div><div class="ap-pair">' + smallTable("清掃業務","clean-",true) + smallTable("共通業務","common-",false) + '</div></div>';
-    const values = snapshot.tasks.flatMap(({id}) => Object.hasOwn(snapshot.completion,id) ? [snapshot.completion[id]] : []);
-    status.textContent = "完了チェック " + values.filter(Boolean).length + " / " + values.length + "件";
+    status.textContent = progressCountText(snapshot.tasks, snapshot.assignments, snapshot.completion);
     if (window.lucide) window.lucide.createIcons({ attrs: { width: 16, height: 16, 'stroke-width': 1.5 } });
   }
 
@@ -1172,8 +1180,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   return `<td class="aw-completion"><label><input type="checkbox" data-completion="${task.id}" aria-label="${esc(task.name)}の完了"${values[task.id]?' checked':''}></label></td>`;
  }
  function completionCount(){
-  const values=Object.values(state.completion);
-  return `完了チェック ${values.filter(Boolean).length} / ${values.length}件`;
+  return progressCountText(tasks, state.view === 'view' ? state.saved.assignments : state.draft, state.completion);
  }
  let completionTail=Promise.resolve();
  const uncertain=new Set();
@@ -1991,8 +1998,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
    const available=businessSchedule?.modes[homeDate]==='checkout'?checkoutTasks:allTasks;
    const tracked=available.filter(({id})=>{
     if(!Object.hasOwn(completion,id)||(allowed&&!allowed.includes(id)))return false;
-    const team=assignments?.[id];
-    return [team?.main,team?.sub].some(name=>!isUnassigned(name?.trim()));
+    return hasProgressAssignee(assignments?.[id]);
    });
    const remaining=tracked.filter(({id})=>!completion[id]).map(task=>{
     const label=taskName(task,labels,homeDate);
