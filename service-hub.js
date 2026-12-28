@@ -278,7 +278,10 @@ const meetingConnection = (() => {
     if(action==='completion'){
       const value=latest.completion?.[p.id];
       if(typeof value!=='boolean')conflict();
-      if(value===p.checked)return {checked:value};
+      if(value===p.checked){
+        if(p.worker && latest.assignments?.[p.id]?.main!==p.worker)conflict();
+        return {checked:value,worker:p.worker};
+      }
       if(!expected || value!==expected.previous || !same(latest.assignments?.[p.id],expected.assignment)
          || latest.labels?.[p.id]!==expected.label)conflict();
     }else if(action==='text'){
@@ -1226,6 +1229,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
    if(!session)throw Error('再ログインしてください。');
    const key=progressPrefix+date+':'+id;
    const entry={date,id,checked,day:expected.day,previous:expected.previous,nonce:crypto.randomUUID()};
+   if(expected.worker)entry.workerProof=await digestProgress([session,entry.nonce,expected.worker]);
    entry.proof=await digestProgress([session,entry,expected.assignment,expected.label]);
    const raw=JSON.stringify(entry);
    if(meetingConnection.identity()!==expected.owner)throw Error('ログインが変わりました。');
@@ -1255,6 +1259,17 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
        if(!byDay.has(date))byDay.set(date,await meetingConnection.request('load',{date,scope:'progress'}));
        const latest=byDay.get(date);
        const assignment=latest.assignments?.[id],label=latest.labels?.[id];
+       let worker;
+       if(entry.workerProof){
+         const names=[...latest.attendance.slice(0,4),...(latest.halfDay??[])].flat();
+         for(const name of names){
+           if(await digestProgress([meetingConnection.registration()?.session,entry.nonce,name])===entry.workerProof){worker=name;break;}
+         }
+         if(!worker){progressWarning='出勤者が変更されました。進捗を確認してください';continue;}
+       }
+       if(worker && latest.completion[id]===true && assignment?.main===worker){
+         clearProgress({key,raw});uncertain.delete(date+':'+id);nextProgressAt=0;scheduleProgressRead();continue;
+       }
        const signature=await digestProgress([meetingConnection.registration()?.session,entry,assignment,label]);
        if(completionWrites||busy||owner!==meetingConnection.identity()||day!==meetingConnection.today())return;
        if(localStorage.getItem(key)!==raw)continue;
@@ -1265,7 +1280,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
          if(latest.completion[id]!==previous)continue;
          const task=completionTail.then(()=>{
            if(localStorage.getItem(key)!==raw)return {};
-           return request('completion',{date,id,checked},{previous,assignment,label,owner,day,created:0});
+           return request('completion',{date,id,checked,worker},{previous,assignment,label,owner,day,created:0});
          });
          completionTail=task.catch(()=>{});
          const result=await task;
@@ -1296,11 +1311,44 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
    event.preventDefault();event.returnValue='';
   }
  });
+ function pickCompletionWorker(id){
+  const task=tasks.find(t=>t.id===id);
+  const people=[...new Set(state.attendance.slice(0,frontIndex).flat())].filter(name=>!isUnassigned(name.trim()));
+  const dialog=document.createElement('dialog');
+  dialog.className='aw-worker-picker';
+  dialog.setAttribute('aria-labelledby','aw-worker-title');
+  dialog.innerHTML='<div><h3 id="aw-worker-title"></h3><button type="button">閉じる</button></div><section></section>';
+  dialog.querySelector('h3').textContent=(task?.name||'業務')+'の担当者を選択';
+  dialog.querySelector('button').onclick=()=>dialog.close();
+  const choices=dialog.querySelector('section');
+  if(!people.length)choices.textContent='先に出勤者を登録してください。';
+  let selected;
+  for(const name of people){
+   const button=document.createElement('button');
+   button.type='button';
+   button.textContent=name;
+   button.onclick=()=>{selected=name;dialog.close();};
+   choices.append(button);
+  }
+  root.append(dialog);
+  return new Promise(resolve=>{
+   dialog.onclose=()=>{dialog.remove();resolve(selected);};
+   dialog.showModal();
+  });
+ }
  async function changeCompletion(box){
   const current=state;
   const id=box.dataset.completion;
   const note=main.querySelector('#aw-completion-status');
   const previous=current.completion[id];
+  let worker;
+  if(box.checked&&!hasProgressAssignee(current.draft[id])){
+    box.checked=previous;
+    completionVersion++;
+    worker=await pickCompletionWorker(id);
+    if(!worker||state!==current||!box.isConnected)return;
+    box.checked=true;
+  }
   if(current.date<meetingConnection.today()){
     box.checked=previous;
     note.textContent='日付が変わりました。最新の一覧を確認してください。';
@@ -1314,6 +1362,18 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   const checked=box.checked;
   const item=box.closest('[data-completion-item]')??box.closest('tr');
   const token=current.date+':'+id;
+  const priorTeam=current.draft[id];
+  const names=item.querySelector('.ap-names');
+  const oldNames=names?.innerHTML;
+  function setTeam(team){
+    current.draft[id]=team;
+    current.saved.assignments[id]={...team};
+    savedInput=inputSnapshot();
+  }
+  if(worker){
+    setTeam({...priorTeam,main:worker});
+    if(names)names.textContent=worker;
+  }
   current.completion[id]=checked;
   item.classList.toggle('aw-completion-done',checked);
   main.querySelector('#aw-completion-count').textContent=completionCount();
@@ -1321,7 +1381,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   note.textContent='保存中… '+completionWrites+'件';
   try {
    const expected={previous,owner:meetingConnection.identity(),day:meetingConnection.today(),
-     assignment:current.draft[id],label:current.labels[id],created:Date.now()};
+     assignment:priorTeam,worker,label:current.labels[id],created:Date.now()};
    const staged=stageProgress(current.date,id,checked,expected).catch(()=>{
      progressWarning='端末保存不可・保存完了まで閉じないでください';showSync();return null;
    });
@@ -1332,8 +1392,8 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
       const record=await staged;
       try{
         if(record && window.navigator?.onLine===false)throw Object.assign(Error('未送信'),{network:true});
-        const receipt=await request('completion',{date:current.date,id,checked},expected);
-        if(receipt.checked!==checked)throw Error('完了状態を確認してください。');
+        const receipt=await request('completion',{date:current.date,id,checked,worker},expected);
+        if(receipt.checked!==checked || (worker && receipt.worker!==worker))throw Error('完了状態を確認してください。');
         if(record)clearProgress(record);
         return receipt;
       }catch(error){
@@ -1349,6 +1409,10 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
    const result=await work;
    uncertain.delete(token);
    box.removeAttribute('aria-invalid');
+    if(worker){
+      delete records[current.date];
+      if(homeRecord?.date===current.date)homeRecord=undefined;
+    }
     current.completion[id]=result.checked;
     if(current!==state||!box.isConnected)return;
     box.checked=result.checked;
@@ -1357,6 +1421,10 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
 
   }catch(error){
    current.completion[id]=previous;
+   if(worker&&current===state){
+     setTeam(priorTeam);
+     if(names)names.innerHTML=oldNames;
+   }
    uncertain.add(token);
    nextProgressAt=0;
    if(current!==state||!box.isConnected)return;
@@ -1403,7 +1471,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   refreshingList=true;
   try {
     const result=await request('load',{date:current.date,scope:'progress'});
-    if(!isProgressVisible()||current!==state||state.view!=='view'||busy||completionWrites||overviewUI?.isEditing()||version!==completionVersion)return;
+    if(!isProgressVisible()||current!==state||state.view!=='view'||busy||completionWrites||overviewUI?.isEditing()||root.querySelector(".aw-worker-picker[open]")||version!==completionVersion)return;
     const note=main.querySelector('#aw-completion-status');
     if(note?.dataset.readError){note.textContent='';delete note.dataset.readError;}
     for(const key of uncertain){
@@ -1953,7 +2021,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
     render();
     return;
    }
-   const proceed=()=>connect(today,'attendance');
+   const proceed=()=>connect(today,shortcut==='assign'?'assign':'attendance');
    if(editing&&inputSnapshot()!==savedInput){
     confirmDiscard('入力中の変更を破棄して、今日の入力画面を開きますか？',proceed);
    }else proceed();
@@ -2007,6 +2075,9 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
    return {
     error:homeError,
     attendanceDraftWarning,
+    noAssignments:!!assignments && businessSchedule?.modes[homeDate]!=='closed' &&
+      available.some(t=>(!allowed||allowed.includes(t.id))&&Object.hasOwn(completion,t.id)) &&
+      !available.some(t=>(!allowed||allowed.includes(t.id))&&hasProgressAssignee(assignments[t.id])),
     date:homeDate,
     attendance:shifts.slice(0,frontIndex).map((label,index)=>[label,attendance[index].join('、')]),
     handover:handover.map(({id,text})=>({id,text})),
@@ -3481,6 +3552,19 @@ const panes=root.querySelector('.msd-panes');
       edit.dataset.homeAction='attendance';
       edit.textContent='本日の出勤者を登録';
       meetingNotice.append(' ',edit);
+    }
+    if(data.noAssignments&&!data.error){
+      const warning=document.createElement('div');
+      warning.style.cssText='display:flex;align-items:center;gap:8px;flex-wrap:wrap;color:#824710;background:#fff5dc;padding:6px 10px;border-radius:6px';
+      const link=document.createElement('button');
+      link.type='button';
+      link.className='mh-action';
+      link.dataset.go='assign';
+      link.dataset.homeAction='assign';
+      link.textContent='担当割りへ';
+      warning.append('本日の担当割りが登録されていません。',link);
+      meetingNotice.append(warning);
+      meetingNotice.hidden=false;
     }
     if(!meetingConnection.registration()){meetingNotice.hidden=true;pagesConnection.signedOut();}
     for(const [id,update] of handoverRows) if(!data.handover.some(note=>note.id===id)) update('');
