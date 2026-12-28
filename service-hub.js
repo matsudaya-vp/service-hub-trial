@@ -870,6 +870,56 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
    updateStorageNotice();
   });
  }
+ let sendingAssignments=false, retryAssignment, pendingAssignment=false;
+ const automatic=()=>state.view==='review'&&state.directReview&&!draftByDate.has(state.date);
+ function assignmentNotice(message){
+   state.autoNotice=message;
+   const el=headerActions.querySelector('[data-auto-status]');
+   if(el)el.textContent=message;
+ }
+ function scheduleAssignment(){
+   if(!pendingAssignment){
+     state.autoDay=meetingConnection.today();
+     state.autoOwner=meetingConnection.registration()?.session;
+   }
+   pendingAssignment=true;
+   assignmentNotice('保存中…');
+   clearTimeout(retryAssignment);
+   retryAssignment=setTimeout(flushAssignments,250);
+ }
+ async function flushAssignments(){
+   if(sendingAssignments||!pendingAssignment)return;
+   sendingAssignments=true;
+   const date=state.date;
+   try{
+     while(pendingAssignment){
+       if(state.autoDay!==meetingConnection.today()||state.autoOwner!==meetingConnection.registration()?.session)
+         throw Error('日付またはログインが変わりました。再読み込みしてください。');
+       const snapshot=inputSnapshot();
+       const assignments=structuredClone(state.draft);
+       const result=await request('save',{date,revision,assignments});
+       revision=result.revision;
+       savedInput=snapshot;
+       homeRecord=undefined;
+       entryView.delete('view');
+       pendingAssignment=inputSnapshot()!==snapshot;
+     }
+     assignmentNotice('保存済');
+   }catch(err){
+     if(err.network||/保存未確認/.test(err.message)){
+       assignmentNotice('未保存・自動再試行中');
+       retryAssignment=setTimeout(flushAssignments,5000);
+     }else{
+       pendingAssignment=false;
+       assignmentNotice('未保存');
+       window.alert('担当を保存できませんでした。'+err.message);
+     }
+   }finally{
+     sendingAssignments=false;
+     if(!pendingAssignment)root.dispatchEvent(new Event('assignment-idle',{bubbles:true}));
+   }
+ }
+ window.addEventListener('online',()=>{if(pendingAssignment)void flushAssignments();});
  function checkpointAssignment(){
   draftByDate.set(state.date,structuredClone({revision,step:state.step,view:state.view,directReview:state.directReview,assignments:state.draft}));
   persistDate(state.date);
@@ -1031,7 +1081,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
     units=makeUnits();
     revision=result.revision;
     const view=intent==='view'?'view':intent==='attendance'?'attendance':!result.attendanceRegistered?'attendance-required':intent==='edit'?'review':'wizard';
-    state={date,step:0,view,directReview:intent==='edit',attendance:intent==='view'?result.attendance:uniqueAttendance(result.attendance),attendanceAtLoad:structuredClone(result.attendance),attendanceRegistered:result.attendanceRegistered,draft:result.assignments,labels:result.labels,completion:Object.fromEntries(Object.entries(result.completion??{}).filter(([id])=>tasks.some(task=>task.id===id))),notes:result.notes??{},handover:result.handover??[]};
+    state={date,step:0,view,directReview:intent==='edit',attendance:intent==='view'?result.attendance:uniqueAttendance(result.attendance),attendanceAtLoad:structuredClone(result.attendance),attendanceRegistered:result.attendanceRegistered,draft:structuredClone(result.assignments),labels:result.labels,completion:Object.fromEntries(Object.entries(result.completion??{}).filter(([id])=>tasks.some(task=>task.id===id))),notes:result.notes??{},handover:result.handover??[]};
     state.attendanceDraftWarning=result.attendanceDraftWarning;
     if(view==='attendance'){
       state.autoAttendance=result.autoAttendance;
@@ -1307,7 +1357,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
  setTimeout(recoverProgress,1500);
 
  window.addEventListener('beforeunload',event=>{
-  if(completionWrites||busy&&main.querySelector('[data-action="save"],[data-action="save-attendance"]')){
+  if(pendingAssignment||completionWrites||busy&&main.querySelector('[data-action="save"],[data-action="save-attendance"]')){
    event.preventDefault();event.returnValue='';
   }
  });
@@ -1776,14 +1826,14 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   const assignments=readOnly?state.saved.assignments:state.draft;
   const unassigned=tasks.filter(task=>isUnassigned(assignments[task.id].main)).length;
   headerTitle.innerHTML=`<h3>${saved?'確定後の担当表':'担当一覧'}</h3><span class="aw-step">${readOnly?'保存済みの担当':'確認・修正'}</span>`;
-  headerActions.innerHTML=homeButton+draftButton+(readOnly?'<button type="button" data-action="edit">一覧を修正</button>':state.directReview?'':'<button type="button" data-action="resume">担当選択に戻る</button>');
+  headerActions.innerHTML=(automatic()?'<span role="status" data-auto-status>'+esc(state.autoNotice||'自動保存')+'</span>':'')+homeButton+draftButton+(readOnly?'<button type="button" data-action="edit">一覧を修正</button>':state.directReview?'':'<button type="button" data-action="resume">担当選択に戻る</button>');
   const reviewSection=group=>{
     const list=tasks.filter(task=>task.group===group);
     const floors=list[0]?.id.startsWith('floor-');
     return `<section class="aw-section" aria-label="${esc(group)}">${table(list,!readOnly,assignments,floors,group,state.view==='view'?state.completion:null)}</section>`;
   };
   const summary=state.view==='view'?`<strong id="aw-completion-count" aria-live="polite">${completionCount()}</strong>　<span id="aw-completion-status" role="status"></span>`:`${tasks.length}業務　／　主担当未割当 ${unassigned}件`;
-  main.innerHTML=`<div class="aw-edit-body">${saved?'<div class="aw-saved"><strong>スプレッドシートに保存しました</strong></div>':''}<p>${summary}</p><div class="aw-review">${[[groups[0],groups[5],groups[1]],groups.slice(2,5).concat('パントリー掃除').filter(group=>tasks.some(task=>task.group===group))].map(gs=>`<div>${gs.map(reviewSection).join('')}</div>`).join('')}</div></div><div class="aw-attendance-footer">${readOnly?'':'<button type="button" class="aw-primary" data-action="save">担当を確定</button>'}</div>`;
+  main.innerHTML=`<div class="aw-edit-body">${saved?'<div class="aw-saved"><strong>スプレッドシートに保存しました</strong></div>':''}<p>${summary}</p><div class="aw-review">${[[groups[0],groups[5],groups[1]],groups.slice(2,5).concat('パントリー掃除').filter(group=>tasks.some(task=>task.group===group))].map(gs=>`<div>${gs.map(reviewSection).join('')}</div>`).join('')}</div></div><div class="aw-attendance-footer" ${automatic()?'hidden':''}>${readOnly||automatic()?'':'<button type="button" class="aw-primary" data-action="save">担当を確定</button>'}</div>`;
  }
  root.addEventListener('click',e=>{
   const excluded=e.target.closest('[data-exclude-attendance]');
@@ -1835,10 +1885,15 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
    picker.querySelectorAll('[data-person]').forEach(button=>{
     button.addEventListener('click',event=>{
      event.stopPropagation();
+     const scroll=main.querySelector('.aw-edit-body').scrollTop;
+     const before=inputSnapshot();
      assignPerson(task.id,role,button.dataset.person);
      picker.close();
-     checkpointAssignment();
+     if(automatic()){
+       if(before!==inputSnapshot())scheduleAssignment();
+     }else checkpointAssignment();
      render();
+     main.querySelector('.aw-edit-body').scrollTop=scroll;
      main.querySelector(selector)?.focus({preventScroll:true});
     });
    });
@@ -1863,7 +1918,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
     return;
   }
   const a=e.target.closest('[data-action]')?.dataset.action;
-  if(!a||busy)return;
+  if(!a||busy||pendingAssignment)return;
   if(a==='home'){
     if(!hasUncheckpointedInput())returnHome();
     else confirmDiscard('未保存の変更を破棄してトップへ戻りますか？',returnHome);
@@ -1922,12 +1977,12 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   }
   if(a==='next'||a==='review'){
     if(a==='next'&&state.step<units.length-1)state.step++;
-    else state.view='review';
-    checkpointAssignment();
+    else {state.view='review';state.directReview=a==='review'&&inputSnapshot()===savedInput&&!draftByDate.has(state.date);}
+    if(!automatic())checkpointAssignment();
     render();
     return;
   }
-  if(a==='edit')state.view='review';
+  if(a==='edit'){state.view='review';state.directReview=true;}
   if(a==='resume')state.view='wizard';
   if(a==='save'){save();return;}
   render();
@@ -1974,7 +2029,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
  }
  root.demoWorkflow={
   draftsReady,
-  isBusy:()=>busy||completionWrites>0,
+  isBusy:()=>busy||pendingAssignment||completionWrites>0,
   canResumeProgress:()=>completionWrites>0 && currentEntry==='view' && state.view==='view',
   setProgressScreenActive(active){
    if(progressScreenActive===active)return;
