@@ -2132,7 +2132,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
     attendanceDraftWarning,
     noAssignments:!!assignments && businessSchedule?.modes[homeDate]!=='closed' &&
       available.some(t=>(!allowed||allowed.includes(t.id))&&Object.hasOwn(completion,t.id)) &&
-      !available.some(t=>(!allowed||allowed.includes(t.id))&&hasProgressAssignee(assignments[t.id])),
+      tracked.length===0,
     date:homeDate,
     attendance:shifts.slice(0,frontIndex).map((label,index)=>[label,attendance[index].join('、')]),
     handover:handover.map(({id,text})=>({id,text})),
@@ -3584,9 +3584,29 @@ const panes=root.querySelector('.msd-panes');
   const homePage=hub.querySelector('.mh-home');
   const meetingNotice=document.createElement('div');
   meetingNotice.hidden=true;
-  meetingNotice.style.cssText='margin:8px 16px';
+  meetingNotice.className='mh-home-error';
   meetingNotice.setAttribute('role','status');
-  homePage.querySelector('.mh-date-band').after(meetingNotice);
+  homePage.querySelector('.mh-weather').append(meetingNotice);
+  const warningButton=homePage.querySelector('.mh-assignment-warning');
+  function updateHomeNotice(data){
+    const connected=!!meetingConnection.registration();
+    const error=connected && data.error;
+    meetingNotice.hidden=!error;
+    meetingNotice.title=error||'';
+    meetingNotice.textContent=!error?'':error.startsWith('再接続中')?'再接続中・未更新':error;
+    const attendance=!!data.attendanceDraftWarning;
+    warningButton.hidden=!connected||!!error||(!attendance&&!data.noAssignments);
+    if(warningButton.hidden)return;
+    const action=attendance?'attendance':'assign';
+    if(warningButton.dataset.go===action)return;
+    const message=attendance?'出勤者が未確認です':'本日の担当割りが未登録です';
+    const label=attendance?'出勤者を登録':'担当割りへ';
+    warningButton.dataset.go=warningButton.dataset.homeAction=action;
+    warningButton.querySelector('.mh-warning-long').textContent=message;
+    warningButton.querySelector('strong').textContent=label;
+    warningButton.querySelector('.mh-warning-short').textContent=attendance?'出勤者未確認 ›':'担当未登録 ›';
+    warningButton.setAttribute('aria-label',message+'。'+label);
+  }
   async function refreshMeetingHome() {
     await serviceWorkflow.refreshHome();
     if(!homePage.hidden && !hub.querySelector('dialog[open]'))renderHome();
@@ -3597,20 +3617,8 @@ const panes=root.querySelector('.msd-panes');
   function renderHome() {
     const data = serviceWorkflow.homeData();
     setHubDate(homePage.querySelector('.mh-target-date'), data.date);
-    meetingNotice.replaceChildren(document.createTextNode(data.error || (data.attendanceDraftWarning?'出勤者が未確認です':'')));
-    meetingNotice.hidden=!data.error&&!data.attendanceDraftWarning;
-    if(data.attendanceDraftWarning&&!data.error){
-      const edit=document.createElement('button');
-      edit.type='button';
-      edit.className='mh-action';
-      edit.dataset.go='attendance';
-      edit.dataset.homeAction='attendance';
-      edit.textContent='本日の出勤者を登録';
-      meetingNotice.append(' ',edit);
-    }
-    homePage.querySelector('.mh-assignment-warning').hidden =
-      !data.noAssignments || !!data.error || !meetingConnection.registration();
-    if(!meetingConnection.registration()){meetingNotice.hidden=true;pagesConnection.signedOut();}
+    updateHomeNotice(data);
+    if(!meetingConnection.registration())pagesConnection.signedOut();
     for(const [id,update] of handoverRows) if(!data.handover.some(note=>note.id===id)) update('');
     const renderKey=JSON.stringify([data,Boolean(meetingConnection.registration())]);
     if(homeRenderKey===renderKey)return;

@@ -280,6 +280,13 @@
     display: flex; align-items: center; gap: 5px; min-height: calc(44px + var(--mh-home-extra));
     border-bottom: 1px solid var(--line);
   }
+  #matsudaya-service-hub .mh-home .mh-weather { position:relative; }
+  #matsudaya-service-hub .mh-weather:has(.mh-home-error:not([hidden])) > :not(.mh-home-error) { visibility:hidden; }
+  #matsudaya-service-hub .mh-home-error {
+    position:absolute; right:0; top:50%; transform:translateY(-50%);
+    width:max-content; max-width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis;
+    color:var(--alert); background:var(--alert-fill); padding:3px 4px; border-radius:5px; font-size:12px;
+  }
   #matsudaya-service-hub .mh-attendance .mh-home-title { container-type: inline-size; }
   #matsudaya-service-hub .mh-assignment-warning:not([hidden]) {
     margin-inline-start: auto; display: inline-flex; align-items: center; gap: 6px;
@@ -1465,7 +1472,7 @@
   </main>
 </div>
 
-<script src="./service-hub.js?v=assignment-notice-1"></script>
+<script src="./service-hub.js?v=home-notices-2"></script>
 
 </body>
 </html>
