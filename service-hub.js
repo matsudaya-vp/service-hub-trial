@@ -3608,19 +3608,8 @@ const panes=root.querySelector('.msd-panes');
       edit.textContent='本日の出勤者を登録';
       meetingNotice.append(' ',edit);
     }
-    if(data.noAssignments&&!data.error){
-      const warning=document.createElement('div');
-      warning.style.cssText='display:flex;align-items:center;gap:8px;flex-wrap:wrap;color:#824710;background:#fff5dc;padding:6px 10px;border-radius:6px';
-      const link=document.createElement('button');
-      link.type='button';
-      link.className='mh-action';
-      link.dataset.go='assign';
-      link.dataset.homeAction='assign';
-      link.textContent='担当割りへ';
-      warning.append('本日の担当割りが登録されていません。',link);
-      meetingNotice.append(warning);
-      meetingNotice.hidden=false;
-    }
+    homePage.querySelector('.mh-assignment-warning').hidden =
+      !data.noAssignments || !!data.error || !meetingConnection.registration();
     if(!meetingConnection.registration()){meetingNotice.hidden=true;pagesConnection.signedOut();}
     for(const [id,update] of handoverRows) if(!data.handover.some(note=>note.id===id)) update('');
     const renderKey=JSON.stringify([data,Boolean(meetingConnection.registration())]);

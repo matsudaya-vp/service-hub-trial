@@ -280,6 +280,23 @@
     display: flex; align-items: center; gap: 5px; min-height: calc(44px + var(--mh-home-extra));
     border-bottom: 1px solid var(--line);
   }
+  #matsudaya-service-hub .mh-attendance .mh-home-title { container-type: inline-size; }
+  #matsudaya-service-hub .mh-assignment-warning:not([hidden]) {
+    margin-inline-start: auto; display: inline-flex; align-items: center; gap: 6px;
+    height: 36px; min-height: 0; padding: 0 6px; border: 0; border-radius: 6px;
+    background: #fff5dc; color: #824710; font-size: 14px; white-space: nowrap;
+  }
+  #matsudaya-service-hub .mh-assignment-warning strong {
+    background: var(--paper); color: var(--primary); padding: 3px 8px;
+    border: 1px solid var(--line); border-radius: 5px;
+  }
+  #matsudaya-service-hub .mh-warning-short { display: none; }
+  @container (max-width: 520px) {
+    #matsudaya-service-hub .mh-assignment-warning .mh-warning-long,
+    #matsudaya-service-hub .mh-assignment-warning strong { display: none; }
+    #matsudaya-service-hub .mh-warning-short { display: inline; }
+    #matsudaya-service-hub .mh-assignment-warning:not([hidden]) { font-size: 12px; gap: 3px; padding: 0 4px; }
+  }
   #matsudaya-service-hub .mh-home-title h2 { font-size: 18px; line-height: 1.35; }
   #matsudaya-service-hub .mh-home-progress { grid-column: 1 / -1; }
   #matsudaya-service-hub .mh-home-progress-body {
@@ -1315,7 +1332,11 @@
       <header class="mh-date-band" data-mh-page="ホーム"></header>
       <div class="mh-home-body">
         <section class="mh-home-card mh-attendance" aria-labelledby="mh-attendance-title">
-          <div class="mh-home-title"><h2 id="mh-attendance-title">今日の出勤者</h2><button class="mh-home-pencil" type="button" data-go="attendance" data-home-action="attendance" aria-label="本日の出勤者を編集"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 4 4M4 20l1-5L16 4a2.8 2.8 0 0 1 4 4L9 19z"/></svg></button></div>
+          <div class="mh-home-title"><h2 id="mh-attendance-title">今日の出勤者</h2><button class="mh-home-pencil" type="button" data-go="attendance" data-home-action="attendance" aria-label="本日の出勤者を編集"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 4 4M4 20l1-5L16 4a2.8 2.8 0 0 1 4 4L9 19z"/></svg></button>
+            <button hidden type="button" class="mh-assignment-warning" data-go="assign" data-home-action="assign" aria-label="本日の担当割りが未登録です。担当割りへ">
+              <span aria-hidden="true">⚠</span><span class="mh-warning-long">本日の担当割りが未登録です</span><strong>担当割りへ</strong><span class="mh-warning-short">担当未登録 ›</span>
+            </button>
+          </div>
           <dl data-home-attendance></dl>
         </section>
         <section class="mh-home-card mh-home-note" aria-labelledby="mh-handover-title">
@@ -1444,7 +1465,7 @@
   </main>
 </div>
 
-<script src="./service-hub.js?v=assignment-auto-1"></script>
+<script src="./service-hub.js?v=assignment-notice-1"></script>
 
 </body>
 </html>
