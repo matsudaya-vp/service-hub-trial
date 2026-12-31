@@ -22,7 +22,7 @@ const boardLog=(()=>{try{
     if(fault) safe(()=>put('fault-'+tab,JSON.stringify({device,id:'E-'+hex(8),rows})))();
   });
   const flush=async()=>{
-    if(sending||Date.now()<sendAt||!navigator.onLine||!hubNetwork.available()||pending())return;
+    if(sending||Date.now()<sendAt||!navigator.onLine||!hubNetwork.available()||pending()||document.activeElement?.matches?.("input,textarea,[contenteditable=true]"))return;
     const name=Object.keys(localStorage).find(k=>k.startsWith(prefix+'fault-'));
     if(!name)return;
     const session=meetingConnection.registration()?.session;
@@ -59,10 +59,10 @@ const boardLog=(()=>{try{
     if(now>=check&&(!bad||now-bad>5000)){check=now+10000;flush().catch(()=>{})}
   }),2000);
   return {setPending:fn=>{pending=fn},page:safe(name=>{screen=['home','rooms','map','progress','assign','attendance','shifts','settings'].includes(name)?name:'other';log('画面')}),
-    start:safe(action=>{const a=actions.has(action)?action:'other',at=Date.now();log('通信開始',a);
+    start:safe((action,url)=>{const a=actions.has(action)?action:'other',at=Date.now(),operation=url+'|'+action;log('通信開始',a);
       return safe(code=>{const ms=Date.now()-at;
-        if(code){failed.add(a);log(code,a,ms,true)}
-        else{log('通信完了',a,ms);if(failed.delete(a))log('復旧',a,ms,true);if(ms>15000)log('応答遅延',a,ms,true)}
+        if(code){failed.add(operation);log(code,a,ms,true)}
+        else{log('通信完了',a,ms);if(failed.delete(operation))log('復旧',a,ms,true);if(ms>15000)log('応答遅延',a,ms,true)}
       })
     })};
 }catch{return {setPending(){},page(){},start(){}}}
@@ -110,13 +110,12 @@ const hubNetwork = (() => {
   document.addEventListener('resume',()=>wake());
   const fault = () => Object.assign(new Error('通信が不安定です。再接続後にもう一度お試しください。'),{network:true});
   async function json(url,options,read,timeout,onHeaders,background=false,action) {
-    const finishLog=boardLog.start(action);
+    const finishLog=boardLog.start(action,url);
     const item={controller:new AbortController(),start:Date.now()};
     if(read)activeReads.add(item);
     if(!background)foreground++;
     const timer=setTimeout(()=>item.controller.abort(),timeout);
     try {
-    if(read&&action==='load'&&location.hash==='#trial-test-9fe711'&&!window.trialTestDone){window.trialTestDone=true;throw new TypeError('trial test')}
       const response=await fetch(url,{...options,signal:item.controller.signal});
       onHeaders?.();
       if(response.ok===false) {
@@ -335,7 +334,7 @@ const meetingConnection = (() => {
     const reply=await hubNetwork.json(api,{
       method:'POST', credentials:'omit', cache:'no-store', referrerPolicy:'no-referrer',
       body:JSON.stringify({action,payload,session:active.session})
-    },read,read?20000:30000,false,action);
+    },read,read?20000:30000,undefined,false,action);
     guard(owner);
     if(reply.code==='SIGN_IN' && active.session===sessionToken){localStorage.removeItem(registrationKey);pagesConnection.signedOut();}
     else if(reply.ok && reply.registration && active.session===sessionToken){
