@@ -2461,7 +2461,7 @@ function createRoomInspection(root, openInspection) {
       }
       paintStatus(message+(quick.count()?' ｜ 端末に未送信 '+quick.count()+'項目':''),'error');
       mapError.textContent = message;
-      if (connectionError(error)) scheduleRead();
+      if (retryRoomRead(error)) scheduleRead();
       return false;
     }).finally(() => { pendingLoad = null; syncAfterWake(); });
     return pendingLoad;
@@ -2497,7 +2497,7 @@ function createRoomInspection(root, openInspection) {
   }
 
  async function pollInspection() {
-    if (polling || reconnectTimer!==undefined || document.hidden || roomScreen.hidden) return;
+    if (polling || pendingLoad || reconnectTimer!==undefined || document.hidden || roomScreen.hidden) return;
     if(!checkDay()){void refreshMap();return;}
     if(!canPollInspection())return;
     const generation = writeGeneration;
@@ -2537,7 +2537,7 @@ function createRoomInspection(root, openInspection) {
       if (generation === writeGeneration && canPollInspection() && !syncText.textContent.includes('保存未確認')) {
         pollError = error?.message || '客室データを更新できませんでした。次の自動更新で再試行します。';
         mapError.textContent=pollError; paintStatus(pollError,'error');
-        if (connectionError(error)) scheduleRead();
+        if (retryRoomRead(error)) scheduleRead();
       }
     } finally {
       polling = false; syncAfterWake();
@@ -2557,6 +2557,9 @@ function createRoomInspection(root, openInspection) {
   const backoff=n=>[1000,2000,4000,8000,15000,30000][Math.min(n,5)];
   const connectionError=e=>!e?.accessDenied && (e?.network || /通信状況/.test(e?.message) ||
     ['TimeoutError','AbortError'].includes(e?.name));
+  // Read retries are independent of the write/reconciliation policy.
+  const retryRoomRead=e=>!e?.accessDenied && !e?.auth &&
+    (connectionError(e) || /客室データの処理に失敗|客室データを取得できませんでした/.test(e?.message));
   function connectionRestored() {
     clearTimeout(reconnectTimer);
     reconnectTimer=undefined;
@@ -2568,17 +2571,17 @@ function createRoomInspection(root, openInspection) {
     offline=true;
     lastRoomRead=0;
     updateSaveStatus();
-    mapError.textContent=syncText.textContent;
+    if(!waitingDay)mapError.textContent=syncText.textContent;
     if (reconnectTimer!==undefined || document.hidden) return;
     reconnectTimer=setTimeout(()=>{
       reconnectTimer=undefined;
       if (document.hidden) return;
       if (!quick.count() && roomScreen.hidden && document.querySelector('.mh-home')?.hidden) return;
-      if (inspectionWrites || pendingChecks.size || pendingLoad || polling || root.querySelector('dialog[open]')) {
+      if (busy || inspectionWrites || pendingFields.size || pendingChecks.size || pendingLoad || polling || root.querySelector('dialog[open]')) {
         scheduleRead(); return;
       }
       void refreshMap();
-    },backoff(readFailures++));
+    },backoff(readFailures++) + Math.floor(Math.random()*600));
   }
   function waitForNetwork(delay) {
     return new Promise(resolve=>{
@@ -2763,7 +2766,7 @@ const panes=root.querySelector('.msd-panes');
       saved:['#135336','#e5f4e9'],pending:['#174b82','#e7f1ff']}[kind];
     Object.assign(syncText.style,{color:fg,background:bg,padding:message?'5px 10px':'0'});
     syncText.dataset.state=kind;
-    if(waitingDay)mapError.textContent=kind==='error'?message:'当日の全館情報を取得しています…';
+    if(waitingDay)mapError.textContent=kind==='error'?message:offline?'当日の全館情報を再取得中…':'当日の全館情報を取得しています…';
   }
   function checkDay(){
     const today=roomToday();
@@ -2827,7 +2830,7 @@ const panes=root.querySelector('.msd-panes');
     const draftCount=quick.count();
     const info=quick.active()?(offline?'再接続中':'台帳を確認中')+' ｜ '+(draftCount?'端末に保存・未送信 '+draftCount+'項目':'点検チェックを入力できます'):
       waitingDay?(offline?'再接続中・本日の客室情報を待っています':'本日の客室情報を準備しています…'):
-      offline?'再接続中':pending?'保存中':savedLabel;
+      offline?(pending?'再接続中':'再取得中・前回の情報を表示'):pending?'保存中':savedLabel;
     paintStatus([info,pending?(offline?'未送信 ':'残り ')+pending+'件':'',error,warning].filter(Boolean).join(' ｜ '),
       error||warning?'error':offline||waitingDay?'waiting':pending?'pending':'saved');
   }
