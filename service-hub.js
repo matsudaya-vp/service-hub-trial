@@ -1,3 +1,72 @@
+// Trial diagnostics. Only fixed labels, counters and timestamps leave this device.
+const boardLog=(()=>{try{
+  const safe=fn=>(...args)=>{try{return fn(...args)}catch{}};
+  const prefix='trial-diag-v1:',hex=n=>Array.from(crypto.getRandomValues(new Uint8Array(n)),v=>v.toString(16).padStart(2,'0')).join('');
+  const get=safe(k=>localStorage.getItem(prefix+k)),put=safe((k,v)=>localStorage.setItem(prefix+k,v));
+  let device=get('device');
+  if(!/^T-[a-f0-9]{12}$/.test(device)){device='T-'+hex(6);put('device',device)}
+  const tab=safe(()=>sessionStorage.getItem(prefix))()||hex(6);
+  safe(()=>sessionStorage.setItem(prefix,tab))();
+  const key='tab-'+tab,read=safe(k=>JSON.parse(get(k)||'null'));
+  const old=read(key);
+  safe(()=>{for(const k of Object.keys(localStorage))if(k.startsWith(prefix+'tab-')&&k!==prefix+key&&Date.now()-(read(k.slice(prefix.length))?.at||0)>86400000)localStorage.removeItem(k)})();
+  let rows=read('fault-'+tab)?.rows?.slice?.(-49)||old?.rows?.slice?.(-49)||[],screen='home',last=Date.now(),bad=0,sendAt=0,sending=false;
+  let pending=()=>0;
+  const actions=new Set(['load','save','schedule','completion','text','getDraftAttendance','shiftSchedule']);
+  const failed=new Set();
+  const persist=safe(()=>{put(key,JSON.stringify({rows,at:Date.now(),visible:!document.hidden}))});
+  const log=safe((event,action='none',duration=0,fault=false)=>{
+    rows.push([Date.now(),event,screen,action,Math.max(0,Math.round(duration)),navigator.onLine?1:0,pending()]);
+    if(rows.length>50)rows.shift();
+    if(fault&&!bad)bad=Date.now();
+    if(fault) safe(()=>put('fault-'+tab,JSON.stringify({device,id:'E-'+hex(8),rows})))();
+  });
+  const flush=async()=>{
+    if(sending||Date.now()<sendAt||!navigator.onLine||!hubNetwork.available()||pending())return;
+    const name=Object.keys(localStorage).find(k=>k.startsWith(prefix+'fault-'));
+    if(!name)return;
+    const session=meetingConnection.registration()?.session;
+    if(!session)return;
+    const payload=JSON.parse(localStorage.getItem(name));
+    if(name===prefix+'fault-'+tab&&bad&&rows.some(r=>r[0]===payload.rows.at(-1)[0]))payload.rows=rows.slice();
+    sending=true;sendAt=Date.now()+60000;
+    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),15000);
+    try{
+      const response=await fetch(meetingConnection.diagnosticUrl,{method:'POST',credentials:'omit',referrerPolicy:'no-referrer',signal:controller.signal,body:JSON.stringify({action:'boardFault',payload,session})});
+      if(response.ok&&(await response.json()).ok===true&&JSON.parse(localStorage.getItem(name))?.id===payload.id){
+        localStorage.removeItem(name);
+        if(name===prefix+'fault-'+tab)bad=0;
+      }
+    }finally{clearTimeout(timer);sending=false}
+  };
+  const wake=safe(()=>{last=Date.now();log('復帰')});
+  document.addEventListener('visibilitychange',safe(()=>{if(document.hidden){log('休止');persist()}else wake()}));
+  window.addEventListener('pagehide',safe(()=>{log('休止');persist();put(key,JSON.stringify({rows,visible:false}))}));
+  window.addEventListener('pageshow',e=>{if(e.persisted)wake()});
+  document.addEventListener('resume',wake);
+  window.addEventListener('offline',()=>log('切断','none',0,true));
+  window.addEventListener('online',()=>log('接続'));
+  window.addEventListener('error',e=>{if(e.filename?.includes('service-hub.js'))log('処理エラー','none',0,true)});
+  window.addEventListener('unhandledrejection',()=>log('処理エラー','none',0,true));
+  if(old?.visible&&Date.now()-old.at>10000)log('再起動検知','none',Date.now()-old.at,true);
+  log('起動');
+  let saved=0,check=0;
+  setInterval(safe(()=>{
+    const now=Date.now(),gap=now-last;last=now;
+    if(document.hidden)return;
+    if(gap>10000)log('応答停止疑い','none',gap,true);
+    if(now-saved>=10000&&(!pending()||now-saved>=30000)){persist();saved=now}
+    if(now>=check&&(!bad||now-bad>5000)){check=now+10000;flush().catch(()=>{})}
+  }),2000);
+  return {setPending:fn=>{pending=fn},page:safe(name=>{screen=['home','rooms','map','progress','assign','attendance','shifts','settings'].includes(name)?name:'other';log('画面')}),
+    start:safe(action=>{const a=actions.has(action)?action:'other',at=Date.now();log('通信開始',a);
+      return safe(code=>{const ms=Date.now()-at;
+        if(code){failed.add(a);log(code,a,ms,true)}
+        else{log('通信完了',a,ms);if(failed.delete(a))log('復旧',a,ms,true);if(ms>15000)log('応答遅延',a,ms,true)}
+      })
+    })};
+}catch{return {setPending(){},page(){},start(){}}}
+})();
 // Foreground operations keep their own consistency checks. Only transport failures are retriable.
 const hubNetwork = (() => {
   const activeReads = new Set(), waiting = new Set();
@@ -40,12 +109,14 @@ const hubNetwork = (() => {
   window.addEventListener('pageshow',e=>{if(e.persisted)wake();});
   document.addEventListener('resume',()=>wake());
   const fault = () => Object.assign(new Error('通信が不安定です。再接続後にもう一度お試しください。'),{network:true});
-  async function json(url,options,read,timeout,onHeaders,background=false) {
+  async function json(url,options,read,timeout,onHeaders,background=false,action) {
+    const finishLog=boardLog.start(action);
     const item={controller:new AbortController(),start:Date.now()};
     if(read)activeReads.add(item);
     if(!background)foreground++;
     const timer=setTimeout(()=>item.controller.abort(),timeout);
     try {
+    if(read&&action==='load'&&location.hash==='#trial-test-9fe711'&&!window.trialTestDone){window.trialTestDone=true;throw new TypeError('trial test')}
       const response=await fetch(url,{...options,signal:item.controller.signal});
       onHeaders?.();
       if(response.ok===false) {
@@ -54,8 +125,10 @@ const hubNetwork = (() => {
       }
       const reply=await response.json();
       if(typeof reply?.ok!=='boolean')throw fault();
+      finishLog?.(reply.ok||reply.auth||reply.code==='SIGN_IN'||reply.accessDenied?null:'サーバーエラー');
       return reply;
     }catch(e){
+      finishLog?.(item.controller.signal.aborted?'時間切れ':'通信失敗');
       if(e.network || e instanceof TypeError || e instanceof SyntaxError || ['AbortError','TimeoutError'].includes(e.name)){
         quietUntil=Date.now()+5000;
         throw fault();
@@ -74,7 +147,7 @@ const hubNetwork = (() => {
     writes++;
     try{return await work();}finally{writes--;quietUntil=Date.now()+1500;}
   }
-  return {json,pause,warning,writing,available};
+  return {json,pause,warning,writing,available,pending:()=>writes};
 })();
 
 const pagesConnection = (() => {
@@ -116,7 +189,7 @@ const pagesConnection = (() => {
       method:'POST',credentials:'omit',cache:'no-store',redirect:'follow',
       headers:{'Content-Type':'text/plain;charset=UTF-8'},
       body:JSON.stringify({action,...payload})
-    },read,action==='load'?20000:30000,()=>{if(onTiming)receivedHeaders=performance.now();},action==='shiftSchedule');
+    },read,action==='load'?20000:30000,()=>{if(onTiming)receivedHeaders=performance.now();},action==='shiftSchedule',action);
     if(payload.session && (payload.session!==session || localStorage.getItem(sessionKey)!==session))
       throw Error('接続情報が変わりました。画面を開き直してください。');
     if (onTiming) onTiming({ wait: receivedHeaders - started, body: performance.now() - receivedHeaders });
@@ -262,7 +335,7 @@ const meetingConnection = (() => {
     const reply=await hubNetwork.json(api,{
       method:'POST', credentials:'omit', cache:'no-store', referrerPolicy:'no-referrer',
       body:JSON.stringify({action,payload,session:active.session})
-    },read,read?20000:30000);
+    },read,read?20000:30000,false,action);
     guard(owner);
     if(reply.code==='SIGN_IN' && active.session===sessionToken){localStorage.removeItem(registrationKey);pagesConnection.signedOut();}
     else if(reply.ok && reply.registration && active.session===sessionToken){
@@ -350,7 +423,7 @@ const meetingConnection = (() => {
       }
     }
   }
-  return {today,registration,registrationKey,request,url,identity};
+  return {today,registration,registrationKey,request,url,identity,diagnosticUrl:api};
 
 })();
 
@@ -2751,6 +2824,7 @@ function createRoomInspection(root, openInspection) {
 const panes=root.querySelector('.msd-panes');
   const roomToday=meetingConnection.today;
   let savedTimer, savedLabel='', waitingDay=false, dayTimer;
+  boardLog.setPending(()=>Math.max(hubNetwork.pending(),inspectionWrites+inspectionBatches.size)+failedEdits.size);
   function paintStatus(message,kind='waiting'){
     clearTimeout(savedTimer);
     if(kind==='saved' && message && message===savedLabel){
@@ -4016,6 +4090,7 @@ const panes=root.querySelector('.msd-panes');
       return false;
     }
     pendingScreen=null;
+    boardLog.page(name);
     const opensService = name === 'attendance' || name === 'assign' || name === 'progress';
     const opensRooms = name === 'rooms' || name === 'map';
     const navButton = nav.find(button => button.dataset.go === name);
