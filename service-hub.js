@@ -873,6 +873,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
  const failedWrites=new Set();
  const previewStorage=typeof window.openai?.setWidgetState==='function';
  const storedDays=new Map();
+ let draftWrites=0;
  const pendingDays=new Set();
  let previewWrite=Promise.resolve();
  const draftDb=previewStorage?null:new Promise((resolve,reject)=>{
@@ -934,13 +935,14 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
     ? draftStorage('readwrite',store=>entry.draft ? store.put(entry) : store.delete(date))
     : Promise.reject(new Error('端末保存が利用できません。'));
   }
+  draftWrites++;
   void write.then(()=>{
    failedWrites.delete(date);
    updateStorageNotice();
   },()=>{
    failedWrites.add(date);
    updateStorageNotice();
-  });
+  }).finally(()=>{draftWrites--});
  }
  let sendingAssignments=false, retryAssignment, pendingAssignment=false;
  const automatic=()=>state.view==='review'&&state.directReview&&!draftByDate.has(state.date);
@@ -2101,6 +2103,15 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
  }
  root.demoWorkflow={
   draftsReady,
+  holdUpdate(){
+   if(busy||syncing||pendingAssignment||sendingAssignments||completionWrites||draftWrites||failedWrites.size||progressKeys().length)return true;
+   const edited=(v,snapshot)=>['attendance','wizard','review'].includes(v.view)&&
+     JSON.stringify([v.attendance,v.draft])!==snapshot;
+   if(edited(state,savedInput)&&hasUncheckpointedInput())return true;
+   for(const [key,v] of entryView)if(key!==currentEntry&&edited(v.state,v.savedInput)&&
+     (key!=='assign'||!draftByDate.has(v.state.date)||JSON.stringify(v.state.draft)!==JSON.stringify(draftByDate.get(v.state.date).assignments)))return true;
+   return false;
+  },
   isBusy:()=>busy||pendingAssignment||completionWrites>0,
   canResumeProgress:()=>completionWrites>0 && currentEntry==='view' && state.view==='view',
   setProgressScreenActive(active){
@@ -3420,6 +3431,12 @@ const panes=root.querySelector('.msd-panes');
   showFloor('1', '105');
   void quick.init().catch(()=>paintStatus('端末の一時保存を開始できません。台帳を取得しています。','error'));
   return {
+    holdUpdate(){return busy||inspectionWrites||pendingChecks.size||inspectionBatches.size||
+      pendingFields.size||failedEdits.size||journalWrites.size||quick.count();},
+    position:()=>({floor:activeFloor,room:selected?.number}),
+    restorePosition({floor,room}){
+      if([...floorButtons].some(b=>b.dataset.floor===floor))showFloor(floor,room);
+    },
     showPage, openRoom, invalidate() { lastRoomRead = 0; },
     setAdministratorView(enabled) {
       administratorView = enabled;
@@ -4133,6 +4150,80 @@ const panes=root.querySelector('.msd-panes');
   renderHome();
   void refreshHomeRooms();
   void refreshMeetingHome();
+  // Only replace the document after the complete release is available offline.
+  // Increment together with the script URL in pages.html on every trial release.
+  const runningVersion='trial-auto-1';
+  const resumeKey='mh-trial-update-position';
+  let idleSince=Date.now(),updateTimer,checking=false,readyVersion='',switching=false;
+  function restorePosition(){
+    try{
+      const saved=JSON.parse(sessionStorage.getItem(resumeKey)||'null');
+      sessionStorage.removeItem(resumeKey);
+      if(!saved || Date.now()-saved.at>120000 || saved.version!==runningVersion)return;
+      if(nav.some(b=>b.dataset.go===saved.page)&&saved.page!=='home')openScreen(saved.page);
+      roomInspection.restorePosition(saved);
+    }catch{}
+  }
+  function applyWhenIdle(){
+    if(!readyVersion||switching||document.hidden)return;
+    try{
+      if(!navigator.onLine || Date.now()-idleSince<3000 || !hubNetwork.available() ||
+         pendingScreen || importButton.disabled || hub.hasAttribute('data-phone-menu') ||
+         document.activeElement?.matches('textarea,select,input:not([type=checkbox]):not([type=radio]),[contenteditable=true]') ||
+         hub.querySelector('dialog[open],.mh-handover-form:not([hidden])') ||
+         serviceWorkflow.holdUpdate() || roomInspection.holdUpdate()){
+        updateTimer=setTimeout(applyWhenIdle,1500);
+        return;
+      }
+      const page=nav.find(b=>b.getAttribute('aria-current')==='page')?.dataset.go;
+      sessionStorage.setItem(resumeKey,JSON.stringify({page,...roomInspection.position(),at:Date.now(),version:readyVersion}));
+      switching=true;
+      location.reload();
+    }catch{}
+  }
+  let retries=0;
+  function scheduleUpdateCheck(delay=1000){
+    if(switching||document.hidden)return;
+    clearTimeout(updateTimer);
+    updateTimer=setTimeout(checkRelease,delay);
+  }
+  function checkRelease(){
+    if(document.hidden||switching||!navigator.onLine||checking)return;
+    if(readyVersion)return applyWhenIdle();
+    const worker=navigator.serviceWorker.controller;
+    if(!worker)return;
+    checking=true;
+    const channel=new MessageChannel();
+    const timer=setTimeout(()=>finish(''),16000);
+    function finish(version){
+      clearTimeout(timer);channel.port1.close();checking=false;
+      if(!version){
+        if(retries++<3)scheduleUpdateCheck(5000*retries);
+        return;
+      }
+      retries=0;
+      if(version!==runningVersion && /^trial-auto-[1-9]\d*$/.test(version) &&
+         Number(version.split('-').pop())>Number(runningVersion.split('-').pop())){
+        readyVersion=version;
+        applyWhenIdle();
+      }
+    }
+    channel.port1.onmessage=e=>finish(e.data);
+    try{worker.postMessage('check-release',[channel.port2]);}catch{finish('')}
+  }
+  if('serviceWorker' in navigator && location.pathname==='/service-hub-trial/pages.html'){
+    restorePosition();
+    for(const event of ['pointerdown','keydown','input','compositionstart','touchstart'])
+      document.addEventListener(event,()=>{idleSince=Date.now()},{capture:true,passive:true});
+    const wake=()=>{retries=0;scheduleUpdateCheck()};
+    document.addEventListener('visibilitychange',wake);
+    document.addEventListener('resume',wake);
+    window.addEventListener('online',wake);
+    window.addEventListener('pageshow',wake);
+    window.addEventListener('focus',wake);
+    navigator.serviceWorker.addEventListener('controllerchange',wake);
+    scheduleUpdateCheck();
+  }
   let forecastTimer;
   function forecastWhenIdle(){
     clearTimeout(forecastTimer);
