@@ -156,7 +156,7 @@ const pagesConnection = (() => {
   const logout = document.getElementById('hub-pages-logout');
   const status = document.getElementById('hub-pages-status');
   const bindingKey=sessionKey+'-binding';
-  let session=null, pending=null, owner=null, retryAfter=0, failure='';
+  let session=null, pending=null, owner=null, retryAfter=0, failure=null;
   const prompt=document.createElement('dialog');
   prompt.style.cssText='border:none;border-radius:12px;padding:24px;max-width:min(90vw,400px);color:#18352e';
   prompt.innerHTML='<h2 style="margin:0">おしごとボード</h2><p>出勤者・担当割り・客室台帳にまとめて接続します。</p><button type="button" class="mh-action mh-primary">Googleでログイン</button>';
@@ -178,6 +178,8 @@ const pagesConnection = (() => {
     if(meetingConnection.registration())return;
     session=null;
     owner=null;
+    failure=null;
+    retryAfter=0;
     showStatus('ログインが必要です。');
   }
   async function send(action, payload = {}, onTiming) {
@@ -234,7 +236,7 @@ const pagesConnection = (() => {
       localStorage.setItem(bindingKey,binding);
       session=next;
       owner=id;
-      failure='';
+      failure=null;
       showStatus('接続済み');
     }catch(e){
       if(meetingConnection.identity()!==id)return;
@@ -244,8 +246,10 @@ const pagesConnection = (() => {
         return;
       }
       retryAfter=Date.now()+10000;
-      failure=e.accessDenied?e.message:'台帳に接続できません。通信を確認して再接続してください。';
-      showStatus(failure);
+      // Keep the transport error classification through the login cooldown.
+      failure=e.accessDenied?e:Object.assign(new Error('台帳に接続できません。通信を確認して再接続してください。'),
+        {network:!!e.network && !e.auth,retryAt:retryAfter});
+      showStatus(failure.message);
     }
   }
   function ready(){
@@ -277,7 +281,7 @@ const pagesConnection = (() => {
     },
     async call(action, edit, onTiming) {
       await ready();
-      if (!session||owner!==meetingConnection.identity()) throw new Error(failure||'ログインが必要です。');
+      if (!session||owner!==meetingConnection.identity()) throw failure??new Error('ログインが必要です。');
       try {
         if(localStorage.getItem(sessionKey)!==session)throw Error('接続情報が変わりました。画面を開き直してください。');
         const sendNow=()=>send(action,{session,edit},onTiming);
@@ -1166,7 +1170,8 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
     target=null;
     activeShift=0;
     if(intent==='view'){
-      state.followToday=date===meetingConnection.today();
+      state.progressDay=businessSchedule.today;
+      state.followToday=date===state.progressDay;
       state.saved={date,assignments:structuredClone(state.draft)};
       nextProgressAt=Date.now()+progressInterval;
     }
@@ -1279,6 +1284,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   root.dispatchEvent(new CustomEvent('assignment-entry',{bubbles:true,detail:{name,date,intent}}));
  }
  function saveAttendance(){
+  if(busy||state.attendanceDraftLoading)return;
   if(state.attendanceOpenedOn!==meetingConnection.today()){
     showError(new Error('日付が変わりました。出勤者画面を開き直してください。'));
     return;
@@ -1456,7 +1462,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   }
   root.append(dialog);
   return new Promise(resolve=>{
-   dialog.onclose=()=>{dialog.remove();resolve(selected);};
+   dialog.onclose=()=>{dialog.remove();resolve(selected);scheduleProgressRead();};
    dialog.showModal();
   });
  }
@@ -1579,7 +1585,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   return progressScreenActive&&!document.hidden;
  }
  function canRefreshProgress(){
-  return isProgressVisible()&&session&&state.view==='view'&&!busy&&!refreshingList&&!completionWrites&&!overviewUI?.isEditing();
+  return isProgressVisible()&&session&&state.view==='view'&&!busy&&!refreshingList&&!completionWrites&&!overviewUI?.isEditing()&&!root.querySelector('.aw-worker-picker[open]');
  }
  function scheduleProgressRead(){
   clearTimeout(progressTimer);
@@ -1587,13 +1593,23 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
  }
  async function refreshAssignmentList(){
   if(!canRefreshProgress())return;
-  if(state.followToday&&state.date!==meetingConnection.today()){void connect(meetingConnection.today(),'view');return;}
   if(Date.now()<nextProgressAt){scheduleProgressRead();return;}
   nextProgressAt=Date.now()+progressInterval;
   const current=state;
   const version=completionVersion;
   refreshingList=true;
   try {
+    if(current.progressDay!==meetingConnection.today()){
+      await loadBusinessSchedule();
+      if(!isProgressVisible()||current!==state||busy||completionWrites||overviewUI?.isEditing()||
+         root.querySelector('.aw-worker-picker[open]')||version!==completionVersion)return;
+      const schedule=businessSchedule;
+      if(schedule?.today!==meetingConnection.today())throw Error('営業日を確認中です。');
+      // Keep a selected future business day if it is still offered after rollover.
+      const keep=!current.followToday && current.date===progressNextDay(schedule).date;
+      await connect(keep?current.date:schedule.today,'view');
+      return;
+    }
     const result=await request('load',{date:current.date,scope:'progress'});
     if(!isProgressVisible()||current!==state||state.view!=='view'||busy||completionWrites||overviewUI?.isEditing()||root.querySelector(".aw-worker-picker[open]")||version!==completionVersion)return;
     const note=main.querySelector('#aw-completion-status');
@@ -1688,7 +1704,11 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   const snapshot={date:state.date,dates,schedule,tasks,assignments:state.draft,completion:state.completion,attendance:state.attendance,notes:state.notes,handover:state.handover};
   if(overviewUI&&main.contains(overviewUI.element)){overviewUI.update(snapshot);return;}
   overviewUI=window.mountAssignmentOverview(main,snapshot,{
-    onDate:day=>{if(!completionWrites)connect(day,'view');},
+    onDate:day=>{
+      if(completionWrites)return;
+      if(state.progressDay!==meetingConnection.today()){nextProgressAt=0;scheduleProgressRead();return;}
+      connect(day,'view');
+    },
     onEdit:()=>{if(!completionWrites)openEntry('assign','edit');},
     onEditorClose:scheduleProgressRead,
     saveText:async payload=>{
@@ -1846,7 +1866,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
     </div></div>
     <div class="aw-attendance-footer">
       <button type="button" data-action="assign-entry" ${!state.attendanceRegistered||inputSnapshot()!==savedInput?'disabled':''}>担当割りへ</button>
-      <button type="button" class="aw-primary" data-action="save-attendance" ${pendingReviews.length?'disabled':''}>出勤者を保存</button></div>`;
+      <button type="button" class="aw-primary" data-action="save-attendance" ${state.attendanceDraftLoading||pendingReviews.length?'disabled':''}>出勤者を保存</button></div>`;
  }
  function render(){
   const board=monitor;
@@ -2027,6 +2047,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
     return;
   }
   if(a==='save-attendance'&&state.view==='attendance'){
+    if(state.attendanceDraftLoading)return;
     const affected=affectedAssignments(state.attendanceAtLoad,state.attendance,state.draft);
     if(!affected.length){saveAttendance();return;}
     attendanceImpact.querySelector('[data-attendance-impact]').innerHTML=affected.map(({id,role,person})=>{
@@ -2544,7 +2565,7 @@ function createRoomInspection(root, openInspection) {
       }
       paintStatus(message+(quick.count()?' ｜ 端末に未送信 '+quick.count()+'項目':''),'error');
       mapError.textContent = message;
-      if (retryRoomRead(error)) scheduleRead();
+      if (retryRoomRead(error)) scheduleRead(error.retryAt);
       return false;
     }).finally(() => { pendingLoad = null; syncAfterWake(); });
     return pendingLoad;
@@ -2650,7 +2671,7 @@ function createRoomInspection(root, openInspection) {
     offline=false;
     mapError.textContent='';
   }
-  function scheduleRead() {
+  function scheduleRead(retryAt=0) {
     offline=true;
     lastRoomRead=0;
     updateSaveStatus();
@@ -2664,7 +2685,7 @@ function createRoomInspection(root, openInspection) {
         scheduleRead(); return;
       }
       void refreshMap();
-    },backoff(readFailures++) + Math.floor(Math.random()*600));
+    },Math.max(backoff(readFailures++),retryAt-Date.now()) + Math.floor(Math.random()*600));
   }
   function waitForNetwork(delay) {
     return new Promise(resolve=>{
@@ -3046,10 +3067,20 @@ const panes=root.querySelector('.msd-panes');
     const edit=job.edit;
     edit.checks ??= [];
     if (postValue!==undefined) {
-      edit.post={previous:room.post||'',value:postValue};
+      // Chain this correction to the previous local choice, not the last server reply.
+      let edits=pendingFields.get(room.number);
+      if(!edits)pendingFields.set(room.number,edits=new Map());
+      edit.post={previous:edits.get('post')?.value??room.post??'',value:postValue};
+      edits.set('post',edit.post);
       remember(job);
+      if(selected===room)updateInspectionSteps(room);
     }
     return submit(job).finally(()=>{
+      const edits=pendingFields.get(room.number);
+      if(edit.post && edits?.get('post')===edit.post){
+        edits.delete('post');
+        if(!edits.size)pendingFields.delete(room.number);
+      }
       for (const change of edit.checks) {
         const key=room.number+':'+change.index;
         if (pendingChecks.get(key)===change) pendingChecks.delete(key);
@@ -3839,6 +3870,9 @@ const panes=root.querySelector('.msd-panes');
   }
   window.addEventListener('mh-reconnected',()=>{
     if(retryShift && !shiftScreen.hidden){clearTimeout(shiftRetry);retryShift();}
+    else if(!shiftScreen.hidden&&activeSheet!==null&&!shiftUpdate.disabled&&!isShiftFresh(shiftCache.get(activeSheet))){
+      void loadShiftSchedule(activeSheet);
+    }
   });
   async function loadShiftSchedule(id,force=false){
     clearTimeout(shiftRetry);retryShift=null;
@@ -3854,7 +3888,7 @@ const panes=root.querySelector('.msd-panes');
       selectShiftTab(id);
       shiftStatus.textContent='シフト表を読み込んでいます…';
     }
-    if(!force&&isShiftFresh(id,cached))return;
+    if(!force&&isShiftFresh(cached))return;
     shiftUpdate.disabled=true;
     if(force)shiftStatus.textContent='更新しています…';
     try {
@@ -3888,9 +3922,9 @@ const panes=root.querySelector('.msd-panes');
     const service=shiftMonths.find(item=>/^[0-9]{2}'[0-9]{1,2}s$/.test(item.name));
     return (hub.dataset.staffMode!=='front'&&service || shiftMonths[0])?.id ?? null;
   }
-  function isShiftFresh(id,snapshot){
-    return !!snapshot&&(shiftMonths.some(item=>item.id===id&&item.name==='シフト')||
-      Date.now()-snapshot.checkedAt<shiftFreshMs);
+  function isShiftFresh(snapshot){
+    const age=Date.now()-snapshot?.checkedAt;
+    return age>=0 && age<shiftFreshMs;
   }
   async function openShiftMenu(){
     clearTimeout(shiftRetry);retryShift=null;
@@ -3951,7 +3985,7 @@ const panes=root.querySelector('.msd-panes');
       for(const id of ids){
         if(!shiftIdle()){scheduleWarm();break;}
         if(id==null)continue;
-        if(isShiftFresh(id,shiftCache.get(id))){
+        if(isShiftFresh(shiftCache.get(id))){
           prepareShift(shiftCache.get(id));
           continue;
         }
@@ -4152,7 +4186,7 @@ const panes=root.querySelector('.msd-panes');
   void refreshMeetingHome();
   // Only replace the document after the complete release is available offline.
   // Increment together with the script URL in pages.html on every trial release.
-  const runningVersion='trial-auto-2';
+  const runningVersion='trial-auto-3';
   const resumeKey='mh-trial-update-position';
   let idleSince=Date.now(),updateTimer,checking=false,readyVersion='',switching=false;
   function restorePosition(){
