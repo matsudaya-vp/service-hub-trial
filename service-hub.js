@@ -699,7 +699,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
         '</strong><button type="button" data-overview-day="' + (showingFirst ? schedule.previous : history.first) + '">' +
         (showingFirst ? '前営業日へ戻る ' + shortDate(schedule.previous) : '休館初日の記録を見る ' + shortDate(history.first)) + '</button></div>';
     }
-    const shifts = ["早番","遅出","中抜","9時出","午前休","午後休"].map((label,index) => {
+    const shifts = ["早出","遅出","中抜","9時出","午前休","午後休"].map((label,index) => {
       const names = snapshot.attendance[index] ?? [];
       return '<div><dt>' + label + '</dt><dd>' + (names.length ?
         names.map(name => '<span>' + escapeHtml(name) + '</span>').join(" ") : '<span class="ap-note">ーー</span>') + '</dd></div>';
@@ -796,7 +796,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   return items.map(task=>({name:task.name,group,items:[task]}));
  });
  let units=makeUnits();
- const shifts=['早番','遅出','中抜','9時出','午前休','午後休','フロント'];
+ const shifts=['早出','遅出','中抜','9時出','午前休','午後休','フロント'];
  const frontIndex=shifts.length-1;
  const rosterForShift=index=>index===frontIndex?data.front:data.people;
  const emptyAttendance=()=>shifts.map(()=>[]);
@@ -1238,7 +1238,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
       return;
     }
     entry.attendance=uniqueAttendance(shifts.map((label,index)=>index<frontIndex
-      ? (draft.attendance[label]??[]).filter(person=>data.people.includes(person))
+      ? (draft.attendance[label] ?? (index===0 ? draft.attendance['早番'] : null) ?? []).filter(person=>data.people.includes(person))
       : entry.attendance[index]));
     entry.attendanceDraft=draft;
     entry.attendanceDraftExcluded=[];
@@ -4065,7 +4065,7 @@ const panes=root.querySelector('.msd-panes');
           if(merge===null)return;
           const value=rows[merge?.row??index][merge?.col??col];
           const cell=document.createElement(index<frozenRows||col===fixedColumn?'th':'td');
-          cell.textContent=value;
+          cell.textContent=typeof value==='string' ? value.replaceAll('早番','早出') : value;
           if(col===fixedColumn)cell.className='shift-fixed';
           if(emptyColumns.has(col)&&(!merge||merge.width===1))cell.classList.add('shift-empty-column');
           if(merge){cell.rowSpan=merge.height;cell.colSpan=merge.width;}
@@ -4152,7 +4152,7 @@ const panes=root.querySelector('.msd-panes');
   void refreshMeetingHome();
   // Only replace the document after the complete release is available offline.
   // Increment together with the script URL in pages.html on every trial release.
-  const runningVersion='trial-auto-1';
+  const runningVersion='trial-auto-2';
   const resumeKey='mh-trial-update-position';
   let idleSince=Date.now(),updateTimer,checking=false,readyVersion='',switching=false;
   function restorePosition(){

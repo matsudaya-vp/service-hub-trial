@@ -1354,7 +1354,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
     const notes = snapshot.handover.filter(note => note.text.trim())
       .map(note => '<tr><td>' + textCell(note.id) + '</td></tr>').join('') ||
       '<tr><td><div class="ap-text-field"><span class="ap-note">申し送り事項なし</span></div></td></tr>';
-    const shifts = ["早番","遅出","中抜","9時出","フロント"].map((label,index) => {
+    const shifts = ["早出","遅出","中抜","9時出","フロント"].map((label,index) => {
       const names = snapshot.attendance[index] ?? [];
       return '<div><dt>' + label + '</dt><dd>' + (names.length ?
         names.map(name => '<span>' + escapeHtml(name) + '</span>').join(" ") : '<span class="ap-note">ーー</span>') + '</dd></div>';
@@ -1440,7 +1440,7 @@ window.mountAssignmentOverview = function (host, initial, hooks) {
   return items.map(task=>({name:task.name,group,items:[task]}));
  });
  let units=makeUnits();
- const shifts=['早番','遅出','中抜','9時出','フロント'];
+ const shifts=['早出','遅出','中抜','9時出','フロント'];
  const frontIndex=shifts.length-1;
  const rosterForShift=index=>index===frontIndex?data.front:data.people;
  const emptyAttendance=()=>shifts.map(()=>[]);
